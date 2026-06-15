@@ -57,10 +57,12 @@ export async function checkLlmJudge(
 
     if (judge.score <= 0) return null;
 
+    const score = Math.min(10, Math.max(0, judge.score));
+
     return {
       check: "llm-judge",
-      riskScore: Math.min(10, Math.max(0, judge.score)),
-      riskLevel: scoreToLevel(judge.score),
+      riskScore: score,
+      riskLevel: scoreToLevel(score),
       details: judge.reasoning,
       articleRef: judge.articles.join("; "),
     };
