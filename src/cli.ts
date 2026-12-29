@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import "dotenv/config";
+import { flagValue, positional } from "./utils/args.js";
 
 const command = process.argv[2];
 
@@ -291,11 +292,6 @@ async function runAnchor(): Promise<void> {
   db.close();
 }
 
-function flagValue(args: string[], name: string): string | undefined {
-  const i = args.indexOf(`--${name}`);
-  return i !== -1 ? args[i + 1] : undefined;
-}
-
 async function runContent(): Promise<void> {
   const { existsSync, readFileSync, writeFileSync } = await import("node:fs");
   const { resolve, relative, isAbsolute } = await import("node:path");
@@ -366,7 +362,7 @@ async function runContent(): Promise<void> {
   }
 
   if (sub === "keygen") {
-    const out = args.find((a) => !a.startsWith("--"));
+    const out = positional(args);
     if (!out) {
       console.error("\n  Usage: aulite content keygen <private key file>\n");
       process.exit(1);
@@ -466,7 +462,7 @@ async function runCertificate(): Promise<void> {
 
   if (sub === "show") {
     const config = await fromConfig();
-    const path = args.find((a) => !a.startsWith("--")) ?? process.env.AULITE_CERTIFICATE ?? config.certificate;
+    const path = positional(args) ?? process.env.AULITE_CERTIFICATE ?? config.certificate;
     const keyPath = flagValue(args, "key") ?? process.env.AULITE_SIGNING_KEY_PATH ?? config.keyPath ?? DEFAULT_KEY_PATH;
     const key = loadSigningKey(keyPath);
 
