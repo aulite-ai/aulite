@@ -85,7 +85,7 @@ The LLM Judge is a secondary analysis layer that uses Claude to semantically eva
 
 - Triggers automatically when Level 1 (keywords + PII) flags something
 - Random sampling at `sampleRate` for clean requests
-- Adds 200-500ms latency when triggered (async in streaming mode)
+- Adds 200-500ms latency when triggered (async in streaming mode); the judge is given 15 s, after which the request goes on without it
 - Requires `ANTHROPIC_API_KEY`
 - Cost: ~$0.003 per evaluation
 
@@ -93,4 +93,4 @@ The judge's reply is treated as untrusted, because the text it evaluates can ste
 
 - A score is a number from 0 to 10. A score written as a plain decimal string (`"8"`) is accepted, and anything above the scale counts as 10.
 - **A reply that cannot be read as a verdict is not a clean verdict.** If the reply has no JSON, or the score is missing, negative or not a number, the audit entry records an `llm-judge-unusable` check and the request is scored at the `warn` threshold: flagged for review, and blocked only if `block` is set at or below `warn`.
-- If the judge cannot be reached (a network error or a non-2xx reply), the failure goes to the server log only and the request keeps its Level 1 score.
+- **A judge that gives no answer is recorded.** If the judge cannot be reached, answers with an error or does not answer within 15 s, the audit entry records an `llm-judge-unavailable` check with score 0. The request keeps its Level 1 score, and the record shows that the second-level check did not run.

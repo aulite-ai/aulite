@@ -17,6 +17,20 @@ interface JudgeResponse {
  */
 export const JUDGE_UNUSABLE_CHECK = "llm-judge-unusable";
 
+/**
+ * Check name recorded when the judge was triggered but gave no answer at all:
+ * it could not be reached, answered with an error, or took too long. The
+ * request keeps the score of the other checks; the record shows that the
+ * second-level check did not run.
+ */
+export const JUDGE_UNAVAILABLE_CHECK = "llm-judge-unavailable";
+
+/**
+ * How long the judge may take. The pipeline waits for the judge before a
+ * request is forwarded, so without a limit a hanging judge holds the request.
+ */
+export const JUDGE_TIMEOUT_MS = 15_000;
+
 /** A score written as a plain decimal string, e.g. "8" or "7.5". */
 const NUMERIC_STRING = /^\d+(\.\d+)?$/;
 
@@ -32,6 +46,21 @@ function unusable(reason: string): CheckResult {
     riskScore: 0,
     riskLevel: "none",
     details: `LLM judge was consulted but its verdict could not be used (${reason}). Flagged for review instead of being treated as clean.`,
+  };
+}
+
+/** True for the error `AbortSignal.timeout()` raises, while connecting or while reading the body. */
+function isTimeout(err: unknown): boolean {
+  return typeof err === "object" && err !== null && (err as { name?: unknown }).name === "TimeoutError";
+}
+
+function unavailable(reason: string, logFields: Record<string, unknown> = {}): CheckResult {
+  logger.warn("LLM Judge unavailable", { reason, ...logFields });
+  return {
+    check: JUDGE_UNAVAILABLE_CHECK,
+    riskScore: 0,
+    riskLevel: "none",
+    details: `LLM judge was triggered but could not be consulted (${reason}). The request keeps the score of the other checks.`,
   };
 }
 
@@ -66,9 +95,10 @@ function readScore(raw: unknown): number | null {
 /**
  * Ask the judge model for a verdict.
  *
- * Returns a finding, `null` for a clean verdict or when the judge could not be
- * reached, or a {@link JUDGE_UNUSABLE_CHECK} result when it answered with
- * something that is not a verdict.
+ * Returns a finding, or `null` for a clean verdict. When there is no verdict,
+ * the result says why: {@link JUDGE_UNAVAILABLE_CHECK} if the judge gave no
+ * answer, {@link JUDGE_UNUSABLE_CHECK} if it answered with something that is
+ * not a verdict.
  */
 export async function checkLlmJudge(
   text: string,
@@ -76,9 +106,13 @@ export async function checkLlmJudge(
   model: string,
   systemPrompt: string,
   baseUrl = "https://api.anthropic.com",
+  timeoutMs = JUDGE_TIMEOUT_MS,
 ): Promise<CheckResult | null> {
+  const tooSlow = `no answer within ${timeoutMs / 1000} s`;
+
+  let response: Response;
   try {
-    const response = await fetch(`${baseUrl}/v1/messages`, {
+    response = await fetch(`${baseUrl}/v1/messages`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -96,14 +130,28 @@ export async function checkLlmJudge(
           },
         ],
       }),
+      signal: AbortSignal.timeout(timeoutMs),
     });
-
-    if (!response.ok) {
-      logger.warn("LLM Judge API error", { status: response.status });
-      return null;
+  } catch (err) {
+    if (isTimeout(err)) {
+      return unavailable(tooSlow);
     }
+    return unavailable("the judge API could not be reached", { error: String(err) });
+  }
 
-    const data: unknown = await response.json();
+  if (!response.ok) return unavailable(`the judge API answered with HTTP ${response.status}`);
+
+  let data: unknown;
+  try {
+    data = await response.json();
+  } catch (err) {
+    if (isTimeout(err)) {
+      return unavailable(tooSlow);
+    }
+    return unavailable("the judge API reply was not JSON");
+  }
+
+  try {
     const content = firstText(data);
     if (!content) return unusable("the reply contained no text");
 
@@ -138,7 +186,9 @@ export async function checkLlmJudge(
       articleRef: articles.join("; "),
     };
   } catch (err) {
+    // Nothing above is expected to throw. If it does, the reply was read and
+    // could not be turned into a verdict, which is what "unusable" records.
     logger.error("LLM Judge failed", { error: String(err) });
-    return null;
+    return unusable("the reply could not be processed");
   }
 }

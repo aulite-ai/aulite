@@ -7,7 +7,11 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 ### Security
 - **The entry hash now covers `domains`, `client_id` and `metadata`.** These three columns of an audit entry could be edited without breaking the chain. New entries store the format of their hash in a `hash_version` column, and the version is part of the hash, so an entry cannot be moved back to the older format. Entries written by earlier versions keep their hash and still verify; their three columns stay uncovered.
 
+- **The LLM judge has a time limit of 15 s.** The request to the judge had none, and the proxy waits for the judge before forwarding, so a hanging judge held the request open.
+
 ### Changed
+- A judge that gives no answer (unreachable, an error reply, a timeout) is recorded in the audit entry as an `llm-judge-unavailable` check with score 0. Before, it left a line in the server log only.
+- Startup warns when the LLM judge is enabled without an Anthropic provider.
 - `GET /verify` and `aulite verify` report an entry in a hash format they do not know as broken. This is what an older engine will report for a log written by a newer one.
 
 ## 0.5.2 "Annals" — 2026-12-29

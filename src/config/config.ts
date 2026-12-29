@@ -120,6 +120,10 @@ export function loadConfig(): AuliteConfig {
     throw new Error(`Default provider "${dp}" is not configured. Set ${dp.toUpperCase()}_API_KEY in .env`);
   }
 
+  if (config.analysis.llmJudge.enabled && !config.provider.anthropic) {
+    logger.warn("LLM judge is enabled but no Anthropic provider is configured; the judge will not run. Set ANTHROPIC_API_KEY.");
+  }
+
   logger.debug("Provider configured", { provider: dp });
   return config;
 }
