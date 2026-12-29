@@ -4,10 +4,12 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 
 ## Unreleased
 
+## 0.6.0 "Brief" — 2026-12-29
+
 ### Added
 - **Subscriber certificate.** A certificate issued and signed by Aulite ties an organisation to the signing key of one deployment. Every audit entry records it under the entry hash, and the Art. 12 audit report carries a statement signed by the deployment: a reader can check, without access to the deployment, that the report comes from the deployment Aulite certified for that organisation. A certificate copied elsewhere is not accepted. It unlocks nothing: without one, every feature works the same. See [docs/subscriber-certificate.md](docs/subscriber-certificate.md).
 - `aulite certificate show | request | issue`, the `subscriber.certificate` setting and `AULITE_CERTIFICATE`.
-- **The Art. 12 audit report verifies the audit chain when it is generated**, compares it with every anchor made of it, and prints both results. Before, the report described the chain without checking it and did not show a chain that no longer matched its anchors. A report names a subscriber only when both checks pass, and says how many anchors were made with the deployment's own key.
+- **The Art. 12 audit report verifies the audit chain when it is generated**, compares it with every anchor made of it, and prints both results. Before, the report described the chain without checking it and did not show a chain that no longer matched its anchors. A report names a subscriber only when both checks pass, and states how far anchors made with the deployment's own key and proven in the transparency log cover the chain.
 - `GET /health` returns `subscriberCertificate` (the status only).
 - `AULITE_DATA_DIR`: one directory for the audit database and the deployment's signing key. The container image sets it to `/app/data` and has the `aulite` command on its path (`docker exec aulite aulite verify`).
 - `analysis.llmJudge.failClosed`: when on, a triggered judge that gives no verdict (unreachable, timed out, or an unreadable reply) is scored at the `block` threshold. Off by default.
