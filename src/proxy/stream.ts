@@ -9,6 +9,20 @@ export interface StreamForwardResult {
   contentPromise: Promise<string>;
 }
 
+/**
+ * The type or code an error reply carries. Only that goes to the server log: the
+ * message can quote the request.
+ */
+function errorType(body: string): string {
+  try {
+    const { type, code } = (JSON.parse(body) as { error?: { type?: unknown; code?: unknown } }).error ?? {};
+    const name = [type, code].find((v): v is string => typeof v === "string" && /^[\w.-]{1,64}$/.test(v));
+    return name ? ` (${name})` : "";
+  } catch {
+    return "";
+  }
+}
+
 export async function forwardStreamingRequest(
   requestBody: string,
   _headers: Headers,
@@ -29,7 +43,7 @@ export async function forwardStreamingRequest(
 
   if (!response.ok || !response.body) {
     const text = await response.text();
-    throw new Error(`Upstream error ${response.status}: ${text}`);
+    throw new Error(`Upstream error ${response.status}${errorType(text)}`);
   }
 
   const encoder = new TextEncoder();

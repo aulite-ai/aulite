@@ -1,6 +1,6 @@
 import type Database from "better-sqlite3";
 import { createDoc, header, sectionTitle, paragraph, keyValue, table, footer } from "./pdf.js";
-import { getOverviewStats, getTopCategories, getTopArticleViolations, getTimeSeries, getProviderStats, getContentPackUsage, getSubscriberUsage, type DateRange } from "./stats.js";
+import { getOverviewStats, getTopCategories, getTopArticleViolations, getTimeSeries, getProviderStats, getContentPackUsage, getContentUsage, getSubscriberUsage, type ContentUsage, type DateRange } from "./stats.js";
 import { DETECTION_NOTE, REFERENCE_NOTE, REGULATION, RETENTION } from "./legal.js";
 import { listAnchors, verifyAnchorsAgainstChain } from "../logging/anchor.js";
 import { verifyChain } from "../logging/audit-log.js";
@@ -8,10 +8,27 @@ import {
   STATEMENT_TYPE, deploymentKeyFingerprint, type AnchorCoverage, type CheckOptions, type ReportStatement,
 } from "../attestation/certificate.js";
 
-/**
- * Generate an EU AI Act Art. 12 Compliance Audit Report.
- * Provides evidence of continuous monitoring and record-keeping.
- */
+const CONTENT_LABELS: Record<string, string> = {
+  full: "in full",
+  redacted: "with recognised personal data removed",
+  none: "without the text",
+};
+
+/** "120 entries in full (30 of them erased since), 4 entries without the text" */
+function contentUsageText(usage: ContentUsage[]): string {
+  const counts = new Map<string, { entries: number; erased: number }>();
+  for (const { mode, entries, erased } of usage) {
+    const key = mode ?? "full";
+    const sum = counts.get(key) ?? { entries: 0, erased: 0 };
+    counts.set(key, { entries: sum.entries + entries, erased: sum.erased + erased });
+  }
+  if (counts.size === 0) return "no entries";
+  return [...counts]
+    .map(([mode, { entries, erased }]) =>
+      `${entries} entries ${CONTENT_LABELS[mode] ?? mode}${erased > 0 ? ` (text of ${erased} erased since)` : ""}`)
+    .join(", ");
+}
+
 /** What a report needs to say whose evidence it is, and to have the deployment sign for it. */
 export interface ReportAttestation extends CheckOptions {
   /** Signs the report statement with the deployment's private key. Absent: the report is not signed. */
@@ -32,6 +49,10 @@ function inGroups(base64: string): string {
   return (base64.match(/.{1,76}/g) ?? []).join("\n");
 }
 
+/**
+ * Generate an EU AI Act Art. 12 Compliance Audit Report.
+ * Provides evidence of continuous monitoring and record-keeping.
+ */
 export function generateAuditReport(
   db: Database.Database,
   range: DateRange,
@@ -173,6 +194,7 @@ export function generateAuditReport(
   );
   keyValue(doc, "Hash Algorithm", "SHA-256");
   keyValue(doc, "Storage Format", "SQLite, kept by the operator of the proxy");
+  keyValue(doc, "Text recorded in this period", contentUsageText(getContentUsage(db, range)));
   keyValue(doc, "Statutory Retention", RETENTION);
 
   sectionTitle(doc, "8. External Transparency-Log Anchoring");

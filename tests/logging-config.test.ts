@@ -1,0 +1,70 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadConfig } from "../src/config/config.js";
+import { logger } from "../src/utils/logger.js";
+
+describe("Settings for the text in the audit log", () => {
+  const saved = { ...process.env };
+  const cwd = process.cwd();
+  let dir: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "aulite-logging-"));
+    process.chdir(dir);
+    process.env.ANTHROPIC_API_KEY = "test";
+    delete process.env.AULITE_LOG_CONTENT;
+    delete process.env.AULITE_CONTENT_RETENTION_DAYS;
+  });
+  afterEach(() => {
+    process.chdir(cwd);
+    process.env = { ...saved };
+    rmSync(dir, { recursive: true, force: true });
+    vi.restoreAllMocks();
+  });
+
+  const configure = (yaml: string) => writeFileSync("aulite.config.yml", `logging:\n${yaml}`);
+
+  it("keeps the full text for good unless told otherwise", () => {
+    expect(loadConfig().logging).toMatchObject({ content: "full" });
+    expect(loadConfig().logging.contentRetentionDays).toBeUndefined();
+  });
+
+  it("reads both settings from the file, and from the environment first", () => {
+    configure("  content: redacted\n  contentRetentionDays: 200\n");
+    expect(loadConfig().logging).toMatchObject({ content: "redacted", contentRetentionDays: 200 });
+
+    process.env.AULITE_LOG_CONTENT = "none";
+    process.env.AULITE_CONTENT_RETENTION_DAYS = "30";
+    expect(loadConfig().logging).toMatchObject({ content: "none", contentRetentionDays: 30 });
+  });
+
+  it.each([
+    "  content: metadata\n",
+    "  content: Redacted\n",
+    "  content:\n",
+    "  content: false\n",
+  ])("does not start on an unknown content mode: %j", (yaml) => {
+    configure(yaml);
+    expect(() => loadConfig()).toThrow(/logging\.content must be one of full, redacted, none/);
+  });
+
+  it.each([
+    "  contentRetentionDays: 0\n",
+    "  contentRetentionDays: -1\n",
+    "  contentRetentionDays: soon\n",
+    "  contentRetentionDays:\n",
+    '  contentRetentionDays: "90"\n',
+  ])("does not start on a retention period it cannot follow: %j", (yaml) => {
+    configure(yaml);
+    expect(() => loadConfig()).toThrow(/logging\.contentRetentionDays must be a number of days/);
+  });
+
+  it("deletes nothing because of the old retentionDays setting, and says so", () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    configure("  retentionDays: 1\n");
+    expect(loadConfig().logging.contentRetentionDays).toBeUndefined();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("logging.retentionDays has no effect"));
+  });
+});

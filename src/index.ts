@@ -6,6 +6,7 @@ import { serve } from "@hono/node-server";
 import { loadConfig } from "./config/config.js";
 import { initDatabase } from "./logging/schema.js";
 import { AuditLog } from "./logging/audit-log.js";
+import { startContentRetention } from "./logging/entry-content.js";
 import { createServer } from "./proxy/server.js";
 import { loadRulePacks, resolveRulesDir } from "./rules/loader.js";
 import { getContentPack } from "./rules/content-pack.js";
@@ -61,6 +62,10 @@ function main(): void {
     });
   }
 
+  if (config.logging.contentRetentionDays !== undefined) {
+    startContentRetention(db, config.logging.contentRetentionDays);
+  }
+
   const hasDashboard = [
     resolve(__dirname, "../dashboard/dist/index.html"),
     resolve(__dirname, "dashboard/index.html"),
@@ -78,6 +83,9 @@ function main(): void {
       domains: config.analysis.domains,
       rulesLoaded: rules.length,
       content: `${contentPack.name} ${contentPack.version} (${contentPack.status})`,
+      logContent:
+        (config.logging.content ?? "full") +
+        (config.logging.contentRetentionDays !== undefined ? `, erased after ${config.logging.contentRetentionDays} days` : ""),
       subscriber: subscriberLine,
       auth: !!config.auth?.apiKeys?.length,
       rateLimit: config.rateLimit?.requestsPerMinute,

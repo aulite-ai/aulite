@@ -1,0 +1,223 @@
+import { createHash, randomBytes } from "node:crypto";
+import type Database from "better-sqlite3";
+import { redactPii } from "../analysis/checks/pii.js";
+import type { CheckResult } from "../analysis/types.js";
+import type { LogContentMode } from "../config/types.js";
+import { logger } from "../utils/logger.js";
+
+/**
+ * The text of an interaction as an audit entry stores it. It is kept apart from
+ * the facts about the interaction (when, which model, what was found, what was
+ * done): the entry hash covers the facts, and the text only through a digest.
+ * The text can therefore be erased later and the chain still verifies.
+ */
+export interface EntryContent {
+  /** Empty when no text is stored. The column does not accept NULL. */
+  requestBody: string;
+  responseBody: string | null;
+  /** JSON array with one item per check: the text that check quotes, or null. */
+  checkTexts: string | null;
+}
+
+export interface StoredContent extends EntryContent {
+  /** Random, and erased with the text: without it the digest says nothing about the text. */
+  contentSalt: string | null;
+  /** Null when no text was recorded. */
+  contentDigest: string | null;
+}
+
+const NO_TEXT: EntryContent = { requestBody: "", responseBody: null, checkTexts: null };
+
+type CheckText = Pick<CheckResult, "flaggedContent" | "reasoning">;
+
+function contentDigest(salt: string, content: EntryContent): string {
+  return createHash("sha256")
+    .update(JSON.stringify([salt, content.requestBody, content.responseBody, content.checkTexts]), "utf8")
+    .digest("hex");
+}
+
+/** Split the checks into what the entry hash covers and the text they quote. */
+function splitChecks(checks: CheckResult[], mode: LogContentMode): { facts: string; texts: string | null } {
+  const facts = checks.map(({ check, riskScore, riskLevel, details, articleRef }) => ({
+    check, riskScore, riskLevel, details, articleRef,
+  }));
+
+  const texts = checks.map((c): CheckText | null => {
+    const text: CheckText = {};
+    if (mode === "full") {
+      if (c.flaggedContent) text.flaggedContent = c.flaggedContent;
+      if (c.reasoning) text.reasoning = c.reasoning;
+    } else if (mode === "redacted") {
+      // What the personal-data check quotes is the personal data itself.
+      if (c.flaggedContent && c.check !== "pii") text.flaggedContent = redactText(c.flaggedContent);
+      if (c.reasoning) text.reasoning = redactText(c.reasoning);
+    }
+    return Object.keys(text).length > 0 ? text : null;
+  });
+
+  return { facts: JSON.stringify(facts), texts: texts.some((t) => t !== null) ? JSON.stringify(texts) : null };
+}
+
+/** What an entry stores of an interaction in the given mode. */
+export function recordContent(
+  mode: LogContentMode,
+  requestBody: string,
+  responseBody: string | null,
+  checks: CheckResult[],
+): StoredContent & { checksJson: string } {
+  const { facts, texts } = splitChecks(checks, mode);
+  if (mode === "none") return { ...NO_TEXT, contentSalt: null, contentDigest: null, checksJson: facts };
+
+  const content: EntryContent = {
+    requestBody: mode === "redacted" ? redactBody(requestBody) : requestBody,
+    responseBody: mode === "redacted" && responseBody !== null ? redactBody(responseBody) : responseBody,
+    checkTexts: texts,
+  };
+  const contentSalt = randomBytes(32).toString("hex");
+  return { ...content, contentSalt, contentDigest: contentDigest(contentSalt, content), checksJson: facts };
+}
+
+/**
+ * Whether the stored text is what the entry says it is: the recorded text, none
+ * because none was recorded, or none because it was erased. Null if it is
+ * neither, which means the entry was altered.
+ */
+export function contentState(
+  mode: unknown,
+  erasedAt: unknown,
+  stored: StoredContent,
+): "recorded" | "not-recorded" | "erased" | null {
+  const empty =
+    stored.requestBody === "" && stored.responseBody === null && stored.checkTexts === null && stored.contentSalt === null;
+
+  if (mode === "none") return empty && stored.contentDigest === null && erasedAt === null ? "not-recorded" : null;
+  if (mode !== "full" && mode !== "redacted") return null;
+  if (erasedAt !== null) return empty && stored.contentDigest !== null ? "erased" : null;
+  if (stored.contentSalt === null) return null;
+  return contentDigest(stored.contentSalt, stored) === stored.contentDigest ? "recorded" : null;
+}
+
+/** Put the quoted text back into the checks of an entry, as far as it is stored. */
+export function withCheckTexts(checksJson: string, checkTexts: string | null): CheckResult[] {
+  const checks = JSON.parse(checksJson) as CheckResult[];
+  const texts = checkTexts ? (JSON.parse(checkTexts) as Array<CheckText | null>) : [];
+  return checks.map((check, i) => ({
+    ...check,
+    ...(texts[i]?.flaggedContent ? { flaggedContent: texts[i].flaggedContent } : {}),
+    ...(texts[i]?.reasoning ? { reasoning: texts[i].reasoning } : {}),
+  }));
+}
+
+const FILE_CONTENT = "[removed: file content]";
+/** Strings longer than this made of base64 characters only are files, not words. */
+const MIN_FILE_LENGTH = 256;
+
+/** Images and other files are taken out whole: the patterns cannot look into them. */
+function redactText(text: string): string {
+  if (text.length >= MIN_FILE_LENGTH && !/[^A-Za-z0-9+/=_\r\n-]/.test(text)) return FILE_CONTENT;
+  return redactPii(text.replace(/data:[\w.+/;=-]{0,200};base64,[A-Za-z0-9+/=_%-]+/g, FILE_CONTENT));
+}
+
+/** Redact a request or response body. JSON is redacted string by string, so that it stays JSON. */
+export function redactBody(body: string): string {
+  try {
+    JSON.parse(body);
+  } catch {
+    return redactText(body);
+  }
+
+  // Every quote in valid JSON belongs to a string, so the strings can be found
+  // without building the document. Everything between them stays as it was sent.
+  let out = "";
+  let pos = 0;
+  for (;;) {
+    const start = body.indexOf('"', pos);
+    if (start === -1) return out + body.slice(pos);
+    let end = start + 1;
+    while (body[end] !== '"') end += body[end] === "\\" ? 2 : 1;
+    end++;
+
+    const literal = body.slice(start, end);
+    const value = JSON.parse(literal) as string;
+    const redacted = redactText(value);
+    out += body.slice(pos, start) + (redacted === value ? literal : JSON.stringify(redacted));
+    pos = end;
+  }
+}
+
+/** Entries written before this format keep their text under the entry hash, where it cannot be erased. */
+export const FIRST_ERASABLE_HASH_VERSION = 3;
+
+const ERASABLE = `hash_version >= ${FIRST_ERASABLE_HASH_VERSION} AND content_digest IS NOT NULL AND content_erased_at IS NULL`;
+const BATCH = 500;
+
+/** Which entries to erase the text of: one, or all written before a moment (ISO 8601, UTC). */
+export type ErasureSelection = { id: string } | { before: string };
+
+function where(selection: ErasureSelection): { sql: string; value: string } {
+  return "id" in selection
+    ? { sql: "id = @value", value: selection.id }
+    : { sql: "timestamp < @value", value: selection.before };
+}
+
+export interface ErasureCount {
+  /** Entries whose text can be erased. */
+  erasable: number;
+  /** Entries written by a version before 0.7, whose text is part of the entry hash. */
+  fixed: number;
+}
+
+export function countErasable(db: Database.Database, selection: ErasureSelection): ErasureCount {
+  const { sql, value } = where(selection);
+  return db.prepare(`
+    SELECT COALESCE(SUM(${ERASABLE}), 0) as erasable,
+           COALESCE(SUM(hash_version IS NULL OR hash_version < ${FIRST_ERASABLE_HASH_VERSION}), 0) as fixed
+    FROM audit_entries WHERE ${sql}
+  `).get({ value }) as ErasureCount;
+}
+
+/**
+ * Erase the text of the selected entries for good and return how many there
+ * were. The entries stay, with everything that is not text. Works in batches,
+ * so that a running proxy keeps answering.
+ */
+export async function eraseContent(db: Database.Database, selection: ErasureSelection): Promise<number> {
+  const { sql, value } = where(selection);
+  const erase = db.prepare(`
+    UPDATE audit_entries
+    SET request_body = '', response_body = NULL, check_texts = NULL, content_salt = NULL, content_erased_at = @now
+    WHERE sequence IN (SELECT sequence FROM audit_entries WHERE ${sql} AND ${ERASABLE} LIMIT ${BATCH})
+  `);
+
+  let erased = 0;
+  for (;;) {
+    const { changes } = erase.run({ value, now: new Date().toISOString() });
+    erased += changes;
+    if (changes < BATCH) break;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+
+  // The write-ahead log still holds the pages as they were before.
+  if (erased > 0) db.pragma("wal_checkpoint(TRUNCATE)");
+  return erased;
+}
+
+const DAY_MS = 86_400_000;
+const CHECK_INTERVAL_MS = 3_600_000;
+
+/** Erase the text of entries once they are older than `days`: now, and every hour from now on. */
+export function startContentRetention(db: Database.Database, days: number): NodeJS.Timeout {
+  const run = async (): Promise<void> => {
+    try {
+      const before = new Date(Date.now() - days * DAY_MS).toISOString();
+      const erased = await eraseContent(db, { before });
+      if (erased > 0) logger.info("Erased the text of old audit entries", { entries: erased, before });
+    } catch (err) {
+      logger.error("Could not erase the text of old audit entries", { error: String(err) });
+    }
+  };
+  void run();
+  const timer = setInterval(() => void run(), CHECK_INTERVAL_MS);
+  timer.unref();
+  return timer;
+}

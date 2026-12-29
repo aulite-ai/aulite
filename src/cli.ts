@@ -20,6 +20,9 @@ switch (command) {
   case "anchor":
     await runAnchor();
     break;
+  case "erase":
+    await runErase();
+    break;
   case "content":
     await runContent();
     break;
@@ -56,6 +59,7 @@ function printUsage(): void {
     aulite domains    List available compliance domains
     aulite verify     Verify the audit hash-chain + anchors (--online to check Rekor)
     aulite anchor     Anchor the current chain head to the Rekor transparency log
+    aulite erase      Erase the text of audit entries; the entries and the hash chain stay
     aulite content    Check the installed rule content against its signed manifest
     aulite certificate  Show the subscriber certificate this deployment records evidence under
     aulite version    Print the version and release codename
@@ -66,6 +70,8 @@ function printUsage(): void {
     AULITE_PORT            Server port (default: 3000)
     AULITE_RULES_DIR       Custom rules directory path
     AULITE_CERTIFICATE     Path to the subscriber certificate file
+    AULITE_LOG_CONTENT     Text kept in the audit log: "full" (default), "redacted" or "none"
+    AULITE_CONTENT_RETENTION_DAYS  Erase the text of entries older than this
     AULITE_ANCHOR_ENABLED  Enable periodic Rekor anchoring ("true"/"false")
     AULITE_REKOR_URL       Rekor base URL (default: https://rekor.sigstore.dev)
 
@@ -143,6 +149,14 @@ async function runInit(): Promise<void> {
   const modeInput = await rl.question("  Analysis mode (advisory/enforcing) [advisory]: ");
   const mode = modeInput === "enforcing" ? "enforcing" : "advisory";
 
+  console.log(`
+  How much of the text of requests and responses should the audit log keep?
+    full      everything
+    redacted  everything but the personal data the patterns recognise
+    none      no text, only the facts: time, model, score, detections, action`);
+  const contentInput = await rl.question("  Text in the audit log (full/redacted/none) [full]: ");
+  const logContent = ["redacted", "none"].includes(contentInput.trim()) ? contentInput.trim() : "full";
+
   rl.close();
 
   const domainsYaml = selectedDomains.map((d) => `    - ${d}`).join("\n");
@@ -171,7 +185,8 @@ ${domainsYaml}
 
 logging:
   database: "./aulite-audit.db"
-  retentionDays: 365
+  content: ${logContent}   # full, redacted or none
+  # contentRetentionDays: 365   # erase the text of older entries; the entries stay
 `;
 
   const configPath = existsSync("aulite.config.yml") ? "aulite.config.new.yml" : "aulite.config.yml";
@@ -247,6 +262,9 @@ async function runVerify(): Promise<void> {
 
   console.log(`\n  Aulite audit verification\n  ${"─".repeat(52)}`);
   console.log(`  Hash chain:  ${chain.valid ? "VALID" : `BROKEN at sequence ${chain.brokenAt}`} (${chain.entriesChecked} entries)`);
+  if (chain.contentErased) {
+    console.log(`  Text:        erased from ${chain.contentErased} entries after they were written`);
+  }
   const unpublished = anchors.checkpointsChecked > 0 ? `, ${anchors.checkpointsChecked} unpublished checkpoints` : "";
   console.log(`  Anchors:     ${anchors.valid ? "VALID" : "FAILED"} (${anchors.anchorsChecked} checked${unpublished})`);
   if (anchors.inclusionChecked > 0) {
@@ -269,6 +287,54 @@ async function runVerify(): Promise<void> {
   db.close();
   console.log("");
   if (!chain.valid || !anchors.valid || !onlineOk) process.exit(1);
+}
+
+async function runErase(): Promise<void> {
+  const { existsSync } = await import("node:fs");
+  const { initDatabase } = await import("./logging/schema.js");
+  const { countErasable, eraseContent } = await import("./logging/entry-content.js");
+
+  const args = process.argv.slice(3);
+  const id = flagValue(args, "entry");
+  const before = flagValue(args, "before");
+  const isDate = before !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(before) && !Number.isNaN(Date.parse(before));
+  if ((id === undefined) === (before === undefined) || (before !== undefined && !isDate)) {
+    console.error(`
+  Erase the text of audit entries: requests, responses and what the checks quote.
+  The entries stay in the log and the hash chain still verifies.
+
+  Usage:
+    aulite erase --entry <id>            the text of one entry
+    aulite erase --before <YYYY-MM-DD>   the text of all entries written before that day (UTC)
+
+  Without --confirm yes the command only says what it would erase.
+`);
+    process.exit(1);
+  }
+
+  const { database } = await cliConfig();
+  if (!existsSync(database)) {
+    console.error(`\n  No audit database found at: ${database}\n`);
+    process.exit(1);
+  }
+
+  const db = initDatabase(database);
+  const selection = id !== undefined ? { id } : { before: before! };
+  const { erasable, fixed } = countErasable(db, selection);
+
+  if (fixed > 0) {
+    console.log(`\n  ${fixed} selected entries were written by a version before 0.7. Their text is part of the`);
+    console.log("  hash chain and cannot be erased without breaking it. They are left as they are.");
+  }
+  if (erasable === 0) {
+    console.log("\n  No text to erase.\n");
+  } else if (flagValue(args, "confirm") !== "yes") {
+    console.log(`\n  This would erase the text of ${erasable} entries for good. Repeat with --confirm yes to do it.\n`);
+  } else {
+    const erased = await eraseContent(db, selection);
+    console.log(`\n  Erased the text of ${erased} entries. Copies in backups are not affected.\n`);
+  }
+  db.close();
 }
 
 async function runAnchor(): Promise<void> {

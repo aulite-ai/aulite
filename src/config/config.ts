@@ -1,7 +1,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
-import { DEFAULT_CONFIG, type AuliteConfig } from "./types.js";
+import { DEFAULT_CONFIG, LOG_CONTENT_MODES, type AuliteConfig } from "./types.js";
 import { logger } from "../utils/logger.js";
 
 const CONFIG_PATHS = ["aulite.config.yml", "aulite.config.yaml"];
@@ -56,6 +56,23 @@ function interpolateEnvVars(obj: unknown): unknown {
   return obj;
 }
 
+/**
+ * Stops startup on a value that cannot be followed. Both settings say what must
+ * not be kept, so a typing error has to be noticed before anything is recorded.
+ */
+function checkLoggingConfig(logging: AuliteConfig["logging"]): void {
+  if (!LOG_CONTENT_MODES.includes(logging.content!)) {
+    throw new Error(`logging.content must be one of ${LOG_CONTENT_MODES.join(", ")}; found "${logging.content}"`);
+  }
+  const days = logging.contentRetentionDays;
+  if (days !== undefined && !(Number.isFinite(days) && days >= 1)) {
+    throw new Error(`logging.contentRetentionDays must be a number of days, 1 or more; found "${days}". Leave it out to keep the text.`);
+  }
+  if (logging.retentionDays !== undefined) {
+    logger.warn("logging.retentionDays has no effect and nothing is deleted because of it. Use logging.contentRetentionDays to erase the text of old entries.");
+  }
+}
+
 export function loadConfig(): AuliteConfig {
   let raw: Record<string, unknown> = {};
 
@@ -80,6 +97,13 @@ export function loadConfig(): AuliteConfig {
   if (process.env.AULITE_DATABASE) {
     config.logging.database = process.env.AULITE_DATABASE;
   }
+  if (process.env.AULITE_LOG_CONTENT) {
+    config.logging.content = process.env.AULITE_LOG_CONTENT as AuliteConfig["logging"]["content"];
+  }
+  if (process.env.AULITE_CONTENT_RETENTION_DAYS) {
+    config.logging.contentRetentionDays = Number(process.env.AULITE_CONTENT_RETENTION_DAYS);
+  }
+  checkLoggingConfig(config.logging);
 
   if (process.env.OPENAI_API_KEY) {
     config.provider.openai = {

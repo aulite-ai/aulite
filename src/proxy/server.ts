@@ -14,7 +14,7 @@ import {
   readCertificate, certificateAt, subscriberStamp, deploymentKeyOf, signReportStatement, type CheckOptions,
 } from "../attestation/certificate.js";
 import { loadSigningKey, DEFAULT_KEY_PATH } from "../logging/anchor.js";
-import { scoreToLevel } from "../analysis/types.js";
+import { describeCheck, scoreToLevel, type CheckResult } from "../analysis/types.js";
 import { loadRulePacks, resolveRulesDir } from "../rules/loader.js";
 import { getContentPack, contentPackStamp } from "../rules/content-pack.js";
 import { getFullStats, type DateRange } from "../reporting/stats.js";
@@ -44,6 +44,16 @@ function bufferPdf(pdf: PDFKit.PDFDocument): Promise<Buffer> {
 /** A date, optionally with a time, as accepted in the `from` and `to` query parameters. */
 const DATE_PARAM = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?Z?)?$/;
 
+/**
+ * The checks of an answered request. The analysis after the answer covers the
+ * request again, together with the response, so what the patterns found in the
+ * request is in it already. The judge is asked anew each time and can say
+ * something else, so both of its verdicts are kept.
+ */
+function mergeChecks(pre: CheckResult[], post: CheckResult[]): CheckResult[] {
+  return [...pre.filter((c) => c.check !== "pii" && c.check !== "keywords"), ...post];
+}
+
 function resolveAction(pre: string, post: string): string {
   if (post === "block") return "block";
   if (pre === "warn" || post === "warn") return "warn";
@@ -60,6 +70,8 @@ export function createServer(
   const domains = config.analysis.domains;
   const contentPack = getContentPack(resolveRulesDir(config.analysis.rulesDir));
   auditLog.setContentPack(contentPackStamp(contentPack));
+  const logContent = config.logging.content ?? "full";
+  auditLog.setContentMode(logContent);
 
   // Whose evidence this is. A certificate only counts together with the
   // deployment's own signing key, which it names. Read once; judged again at
@@ -163,6 +175,8 @@ export function createServer(
       // The status only: this endpoint needs no key, and the name of the organisation is not public.
       subscriberCertificate: certificateAt(certificate, new Date()).status,
       auditEntries: stats.total,
+      logContent,
+      contentRetentionDays: config.logging.contentRetentionDays ?? null,
       auth: !!config.auth?.apiKeys?.length,
       rateLimit: config.rateLimit?.requestsPerMinute ?? null,
     });
@@ -207,7 +221,7 @@ export function createServer(
           message: "Request blocked by Aulite compliance proxy",
           type: "compliance_violation",
           details: preAnalysis.checks.map((ch) => ({
-            check: ch.check, score: ch.riskScore, details: ch.details, articleRef: ch.articleRef,
+            check: ch.check, score: ch.riskScore, details: describeCheck(ch), articleRef: ch.articleRef,
           })),
         },
       }, 403);
@@ -220,7 +234,7 @@ export function createServer(
         contentPromise.then(async (responseText) => {
           const postAnalysis = await runPipeline(requestBody, responseText, config);
           const finalScore = Math.max(preAnalysis.overallScore, postAnalysis.overallScore);
-          const finalChecks = [...preAnalysis.checks, ...postAnalysis.checks];
+          const finalChecks = mergeChecks(preAnalysis.checks, postAnalysis.checks);
           const finalLevel = scoreToLevel(finalScore);
           const finalAction = resolveAction(preAnalysis.action, postAnalysis.action);
 
@@ -252,7 +266,7 @@ export function createServer(
       const postAnalysis = await runPipeline(requestBody, responseBody, config);
 
       const finalScore = Math.max(preAnalysis.overallScore, postAnalysis.overallScore);
-      const finalChecks = [...preAnalysis.checks, ...postAnalysis.checks];
+      const finalChecks = mergeChecks(preAnalysis.checks, postAnalysis.checks);
       const finalLevel = scoreToLevel(finalScore);
       const finalAction = resolveAction(preAnalysis.action, postAnalysis.action);
 

@@ -49,7 +49,7 @@ export function checkKeywords(
         check: "keywords",
         riskScore: rule.score,
         riskLevel: scoreToLevel(rule.score),
-        details: `[${rule.category}] Matched pattern: "${matches[0]}". ${rule.articleRef}`,
+        details: `[${rule.category}] Matched ${matches.length} passage(s). ${rule.articleRef}`,
         flaggedContent: matches.slice(0, 3).join(", "),
         articleRef: rule.articleRef,
       });

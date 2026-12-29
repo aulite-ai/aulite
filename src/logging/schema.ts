@@ -27,6 +27,13 @@ CREATE TABLE IF NOT EXISTS audit_entries (
   content_pack    TEXT,
   subscriber      TEXT,
 
+  -- The text of the interaction, apart from the bodies above: see entry-content.ts
+  check_texts       TEXT,
+  content_mode      TEXT,
+  content_digest    TEXT,
+  content_salt      TEXT,
+  content_erased_at TEXT,
+
   hash_version    INTEGER
 );
 
@@ -92,6 +99,11 @@ const MIGRATIONS = [
   "ALTER TABLE audit_entries ADD COLUMN content_pack TEXT",
   "ALTER TABLE audit_entries ADD COLUMN hash_version INTEGER",
   "ALTER TABLE audit_entries ADD COLUMN subscriber TEXT",
+  "ALTER TABLE audit_entries ADD COLUMN check_texts TEXT",
+  "ALTER TABLE audit_entries ADD COLUMN content_mode TEXT",
+  "ALTER TABLE audit_entries ADD COLUMN content_digest TEXT",
+  "ALTER TABLE audit_entries ADD COLUMN content_salt TEXT",
+  "ALTER TABLE audit_entries ADD COLUMN content_erased_at TEXT",
   "ALTER TABLE anchors ADD COLUMN inclusion_proof_json TEXT",
   "ALTER TABLE anchors ADD COLUMN checkpoint TEXT",
   "ALTER TABLE anchors ADD COLUMN signed_entry_timestamp TEXT",
@@ -104,6 +116,8 @@ export function initDatabase(dbPath: string): Database.Database {
   db.pragma("journal_mode = WAL");
   db.pragma("synchronous = NORMAL");
   db.pragma("foreign_keys = ON");
+  // Overwrite what is erased with zeros instead of leaving it in free space.
+  db.pragma("secure_delete = ON");
 
   db.exec(SCHEMA_SQL);
 

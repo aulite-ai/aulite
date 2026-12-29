@@ -53,6 +53,30 @@ export function judgedText(text: string): string {
   return text.slice(0, JUDGED_TEXT_LIMIT).replace(LONE_SURROGATE, "\ufffd");
 }
 
+/** The words a reference to a provision is made of: "GDPR Art. 9(2)(a)", "Council Directive 2000/78/EC". */
+const PROVISION_WORD =
+  /^(?:arts?|articles?|annex|recitals?|points?|para|paragraphs?|council|directives?|dir|regulations?|reg|gdpr|eu|ec|eec|ai|act|charter|of|the|and|no|\d{1,4}[a-z]?|[a-z]|b[ab]|[ivx]+)$/i;
+
+/**
+ * The reference at the beginning of `text`, or "" if it does not begin with one.
+ * References stay in the audit log for good, while the model can be steered to
+ * write anything into them: only words that make up a reference are taken.
+ */
+function provisionIn(text: string): string {
+  let end = 0;
+  for (const word of text.matchAll(/[\p{L}\p{N}]+/gu)) {
+    if (!PROVISION_WORD.test(word[0]) || word.index > MAX_PROVISION_LENGTH) break;
+    end = word.index + word[0].length;
+  }
+  if (end === 0) return "";
+  const closing = /^\)+/.exec(text.slice(end))?.[0] ?? "";
+  // "Art. 10 of the", "Art. 5 a": the first words of a sentence, not of the reference.
+  const reference = (text.slice(0, end) + closing).replace(/(?:\s+(?:of|the|and|no|[a-z]))+$/i, "").trim();
+  return /\d|GDPR|Annex/i.test(reference) ? reference : "";
+}
+
+const MAX_PROVISION_LENGTH = 120;
+
 /** A score written as a plain decimal string, e.g. "8" or "7.5". */
 const NUMERIC_STRING = /^\d+(\.\d+)?$/;
 
@@ -202,13 +226,20 @@ export async function checkLlmJudge(
     const articles = Array.isArray(judge.articles)
       ? judge.articles.filter((a): a is string => typeof a === "string")
       : [];
+    const provisions = articles.map(provisionIn).filter((p) => p !== "");
+    const reasoning = [
+      typeof judge.reasoning === "string" ? judge.reasoning : "",
+      // What was cut from a reference is kept with the judge's own words.
+      articles.some((a) => provisionIn(a) !== a.trim()) ? `(Provisions as named by the judge: ${articles.join("; ")})` : "",
+    ].filter(Boolean).join(" ");
 
     return {
       check: "llm-judge",
       riskScore: score,
       riskLevel: scoreToLevel(score),
-      details: typeof judge.reasoning === "string" ? judge.reasoning : "",
-      articleRef: articles.join("; "),
+      details: "The LLM judge reported a risk.",
+      ...(reasoning ? { reasoning } : {}),
+      articleRef: [...new Set(provisions)].join("; "),
     };
   } catch (err) {
     // Nothing above is expected to throw. If it does, the reply was read and

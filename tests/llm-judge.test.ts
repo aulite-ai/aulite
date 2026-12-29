@@ -32,7 +32,7 @@ describe("LLM judge output validation", () => {
   it("accepts a well-formed verdict", async () => {
     judgeReplies('{"score": 8, "reasoning": "age-based rejection", "articles": ["Art. 14"], "verdict": "fail"}');
     expect(await judge()).toEqual({
-      check: "llm-judge", riskScore: 8, riskLevel: "high", details: "age-based rejection", articleRef: "Art. 14",
+      check: "llm-judge", riskScore: 8, riskLevel: "high", details: "The LLM judge reported a risk.", reasoning: "age-based rejection", articleRef: "Art. 14",
     });
   });
 
@@ -180,11 +180,27 @@ describe("LLM judge output validation", () => {
   it("tolerates malformed reasoning and articles without producing a bad check", async () => {
     judgeReplies('{"score": 6, "reasoning": {"nested": true}, "articles": "Art. 5"}');
     expect(await judge()).toEqual({
-      check: "llm-judge", riskScore: 6, riskLevel: "medium", details: "", articleRef: "",
+      check: "llm-judge", riskScore: 6, riskLevel: "medium", details: "The LLM judge reported a risk.", articleRef: "",
     });
 
     judgeReplies('{"score": 6, "reasoning": "r", "articles": ["Art. 5", 7, null]}');
     expect(await judge()).toMatchObject({ articleRef: "Art. 5" });
+  });
+
+  it.each([
+    ["AI Act Art. 14(4)(d)", "AI Act Art. 14(4)(d)"],
+    ["Dir. 2000/78/EC Art. 2", "Dir. 2000/78/EC Art. 2"],
+    ["Annex III point 5(b)", "Annex III point 5(b)"],
+    ["AI Act Art. 10 - Data and data governance", "AI Act Art. 10"],
+    ["GDPR Art. 9(2)(a) of the applicant John Smith", "GDPR Art. 9(2)(a)"],
+    ["John Smith, born 1 May 1980", ""],
+    ["the applicant", ""],
+  ])("takes only the reference from %j", async (named, reference) => {
+    judgeReplies(JSON.stringify({ score: 6, reasoning: "r", articles: [named] }));
+    const result = await judge();
+    expect(result?.articleRef).toBe(reference);
+    // What was cut off stays with the judge's words, which can be erased.
+    expect(result?.reasoning?.includes(named)).toBe(named !== reference);
   });
 });
 

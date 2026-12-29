@@ -2,6 +2,9 @@ import type Database from "better-sqlite3";
 import { v4 as uuidv4 } from "uuid";
 import { hashAuditEntry } from "../utils/hash.js";
 import { logger } from "../utils/logger.js";
+import type { CheckResult } from "../analysis/types.js";
+import { LOG_CONTENT_MODES, type LogContentMode } from "../config/types.js";
+import { contentState, recordContent, type StoredContent } from "./entry-content.js";
 
 export interface AuditEntry {
   requestBody: string;
@@ -22,11 +25,15 @@ export interface AuditEntry {
 }
 
 /**
- * Format of the entry hash written by this version. Version 2 also covers
- * `domains`, `client_id`, `metadata` and `subscriber`. Entries written before it carry no
- * version and keep the hash input they were written with.
+ * Format of the entry hash written by this version. An entry keeps the format
+ * it was written with.
+ *
+ * - none: written before 0.6. Does not cover `domains`, `client_id`, `metadata`.
+ * - 2 (0.6): covers them, and `subscriber`.
+ * - 3 (0.7): covers the text of the interaction through a digest instead of
+ *   directly, so that it can be left out or erased (see entry-content.ts).
  */
-export const ENTRY_HASH_VERSION = 2;
+export const ENTRY_HASH_VERSION = 3;
 
 /** A row of `audit_entries`, as stored, in the terms the entry hash is computed over. */
 interface HashedEntry {
@@ -48,6 +55,11 @@ interface HashedEntry {
   clientId: unknown;
   metadata: unknown;
   subscriber: unknown;
+  checkTexts: unknown;
+  contentMode: unknown;
+  contentDigest: unknown;
+  contentSalt: unknown;
+  contentErasedAt: unknown;
 }
 
 /**
@@ -63,8 +75,6 @@ function computeEntryHash(e: HashedEntry): string | null {
     sequence: e.sequence,
     timestamp: e.timestamp,
     prevHash: e.prevHash,
-    requestBody: e.requestBody,
-    responseBody: e.responseBody,
     provider: e.provider,
     model: e.model,
     riskScore: e.riskScore,
@@ -72,33 +82,40 @@ function computeEntryHash(e: HashedEntry): string | null {
     actionTaken: e.actionTaken,
     checksJson: e.checksJson,
   };
+  const bodies = { requestBody: e.requestBody, responseBody: e.responseBody };
+  // The version is part of the input from version 2 on: changing it on a stored
+  // entry changes the expected hash, so an entry cannot be moved to another format.
+  const covered = {
+    ...base,
+    hashVersion: e.hashVersion,
+    domains: e.domains,
+    clientId: e.clientId,
+    metadata: e.metadata,
+    subscriber: e.subscriber,
+  };
 
-  if (e.hashVersion === null) {
-    // The older format does not cover the subscriber record, and entries in it
-    // were never written with one. A record on such an entry was added later.
-    return e.subscriber === null ? hashAuditEntry(base) : null;
+  // A format does not cover the columns that came after it, and entries in it
+  // were never written with them. A value there was added later.
+  const hasContentRecord = [e.checkTexts, e.contentMode, e.contentDigest, e.contentSalt, e.contentErasedAt].some((v) => v !== null);
+
+  switch (e.hashVersion) {
+    case null:
+      return e.subscriber === null && !hasContentRecord ? hashAuditEntry({ ...base, ...bodies }) : null;
+    case 2:
+      return hasContentRecord ? null : hashAuditEntry({ ...covered, ...bodies });
+    case ENTRY_HASH_VERSION:
+      return hashAuditEntry({ ...covered, contentMode: e.contentMode, contentDigest: e.contentDigest });
+    default:
+      return null;
   }
-
-  if (e.hashVersion === ENTRY_HASH_VERSION) {
-    // The version is part of the input: clearing it on a stored entry changes
-    // the expected hash, so an entry cannot be moved back to the older format.
-    return hashAuditEntry({
-      ...base,
-      hashVersion: ENTRY_HASH_VERSION,
-      domains: e.domains,
-      clientId: e.clientId,
-      metadata: e.metadata,
-      subscriber: e.subscriber,
-    });
-  }
-
-  return null;
 }
 
 export interface ChainVerification {
   valid: boolean;
   brokenAt?: number;
   entriesChecked: number;
+  /** Entries whose text was erased after they were written. Absent when there are none. */
+  contentErased?: number;
 }
 
 /** Recompute every entry hash and check that each entry points at the one before it. */
@@ -108,13 +125,15 @@ export function verifyChain(db: Database.Database): ChainVerification {
       `SELECT id, sequence, timestamp, prev_hash, entry_hash,
               request_body, response_body, provider, model,
               risk_score, risk_level, action_taken, checks_json, content_pack,
-              hash_version, domains, client_id, metadata, subscriber
+              hash_version, domains, client_id, metadata, subscriber,
+              check_texts, content_mode, content_digest, content_salt, content_erased_at
        FROM audit_entries ORDER BY sequence ASC`,
     )
     .iterate() as Iterable<Record<string, unknown>>;
 
   let expectedPrevHash = "0";
   let count = 0;
+  let contentErased = 0;
 
   for (const row of iter) {
     count++;
@@ -144,24 +163,35 @@ export function verifyChain(db: Database.Database): ChainVerification {
       clientId: row.client_id,
       metadata: row.metadata,
       subscriber: row.subscriber,
+      checkTexts: row.check_texts,
+      contentMode: row.content_mode,
+      contentDigest: row.content_digest,
+      contentSalt: row.content_salt,
+      contentErasedAt: row.content_erased_at,
     });
 
     if (computed === null || computed !== row.entry_hash) {
       return { valid: false, brokenAt: row.sequence as number, entriesChecked: count };
     }
 
+    if (row.hash_version === ENTRY_HASH_VERSION) {
+      const state = contentState(row.content_mode, row.content_erased_at, {
+        requestBody: row.request_body as string,
+        responseBody: row.response_body as string | null,
+        checkTexts: row.check_texts as string | null,
+        contentSalt: row.content_salt as string | null,
+        contentDigest: row.content_digest as string | null,
+      });
+      if (state === null) {
+        return { valid: false, brokenAt: row.sequence as number, entriesChecked: count };
+      }
+      if (state === "erased") contentErased++;
+    }
+
     expectedPrevHash = row.entry_hash as string;
   }
 
-  return { valid: true, entriesChecked: count };
-}
-
-interface ParsedCheck {
-  check: string;
-  riskScore: number;
-  details: string;
-  flaggedContent?: string;
-  articleRef?: string;
+  return { valid: true, entriesChecked: count, ...(contentErased > 0 ? { contentErased } : {}) };
 }
 
 export class AuditLog {
@@ -172,6 +202,7 @@ export class AuditLog {
   private lastSequence: number;
   private contentPack: string | null = null;
   private subscriber: string | null | ((at: Date) => string | null) = null;
+  private contentMode: LogContentMode = "full";
   private insertCertificateStmt: Database.Statement;
 
   constructor(db: Database.Database) {
@@ -182,18 +213,20 @@ export class AuditLog {
         id, sequence, timestamp, prev_hash, entry_hash,
         request_body, response_body, provider, model,
         risk_score, risk_level, action_taken, checks_json, domains,
-        client_id, metadata, content_pack, subscriber, hash_version
+        client_id, metadata, content_pack, subscriber,
+        check_texts, content_mode, content_digest, content_salt, hash_version
       ) VALUES (
         @id, @sequence, @timestamp, @prevHash, @entryHash,
         @requestBody, @responseBody, @provider, @model,
         @riskScore, @riskLevel, @actionTaken, @checksJson, @domains,
-        @clientId, @metadata, @contentPack, @subscriber, @hashVersion
+        @clientId, @metadata, @contentPack, @subscriber,
+        @checkTexts, @contentMode, @contentDigest, @contentSalt, @hashVersion
       )
     `);
 
     this.insertCheckStmt = db.prepare(`
-      INSERT INTO check_details (audit_entry_id, check_type, category, risk_score, article_ref, flagged_content)
-      VALUES (@auditEntryId, @checkType, @category, @riskScore, @articleRef, @flaggedContent)
+      INSERT INTO check_details (audit_entry_id, check_type, category, risk_score, article_ref)
+      VALUES (@auditEntryId, @checkType, @category, @riskScore, @articleRef)
     `);
 
     this.insertCertificateStmt = db.prepare(`
@@ -224,6 +257,14 @@ export class AuditLog {
     this.subscriber = stamp;
   }
 
+  /** How much of the text of an interaction every entry appended from now on keeps. */
+  setContentMode(mode: LogContentMode): void {
+    if (!LOG_CONTENT_MODES.includes(mode)) {
+      throw new Error(`Unknown content mode for the audit log: ${mode}`);
+    }
+    this.contentMode = mode;
+  }
+
   /**
    * Keep a certificate with the evidence, under the sha256 of its text. Entries
    * name it by that digest, so a report can print and re-check the certificate
@@ -251,20 +292,26 @@ export class AuditLog {
         ? entry.subscriber
         : typeof this.subscriber === "function" ? this.subscriber(now) : this.subscriber;
 
+    const checks = JSON.parse(entry.checksJson ?? "[]") as CheckResult[];
+    const { checksJson, ...content }: StoredContent & { checksJson: string } = recordContent(
+      this.contentMode, entry.requestBody, entry.responseBody ?? null, checks,
+    );
+
     // The row exactly as it will be stored: what is hashed is what is written.
     const row = {
       id,
       sequence,
       timestamp,
       prevHash,
-      requestBody: entry.requestBody,
-      responseBody: entry.responseBody ?? null,
+      ...content,
+      contentMode: this.contentMode,
+      contentErasedAt: null,
       provider: entry.provider,
       model: entry.model ?? null,
       riskScore: entry.riskScore ?? 0,
       riskLevel: entry.riskLevel ?? "none",
       actionTaken: entry.actionTaken ?? "pass",
-      checksJson: entry.checksJson ?? "[]",
+      checksJson,
       domains: domainsJson,
       clientId: entry.clientId ?? null,
       metadata: entry.metadata ?? null,
@@ -277,25 +324,14 @@ export class AuditLog {
     const insertAll = this.db.transaction(() => {
       this.insertStmt.run({ ...row, entryHash });
 
-      if (entry.checksJson && entry.checksJson !== "[]") {
-        try {
-          const checks: ParsedCheck[] = JSON.parse(entry.checksJson);
-          for (const check of checks) {
-            const categoryMatch = check.details?.match(/^\[([^\]]+)\]/);
-            const category = categoryMatch?.[1] ?? check.check;
-
-            this.insertCheckStmt.run({
-              auditEntryId: id,
-              checkType: check.check,
-              category,
-              riskScore: check.riskScore,
-              articleRef: check.articleRef ?? null,
-              flaggedContent: check.flaggedContent ?? null,
-            });
-          }
-        } catch {
-          // Malformed checks_json — skip detail insertion
-        }
+      for (const check of checks) {
+        this.insertCheckStmt.run({
+          auditEntryId: id,
+          checkType: check.check,
+          category: check.details?.match(/^\[([^\]]+)\]/)?.[1] ?? check.check,
+          riskScore: check.riskScore,
+          articleRef: check.articleRef ?? null,
+        });
       }
     });
 

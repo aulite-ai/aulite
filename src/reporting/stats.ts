@@ -1,5 +1,7 @@
 import type Database from "better-sqlite3";
 import { parseContentPackStamp } from "../rules/content-pack.js";
+import { describeCheck } from "../analysis/types.js";
+import { withCheckTexts } from "../logging/entry-content.js";
 import {
   checkCertificate, parseSubscriberStamp,
   type CheckOptions, type SubscriberCertificate, type SubscriberStamp,
@@ -157,14 +159,43 @@ export function getTopArticleViolations(db: Database.Database, range: DateRange,
 }
 
 export function getIncidents(db: Database.Database, range: DateRange): IncidentRecord[] {
-  return db.prepare(`
+  const rows = db.prepare(`
     SELECT id, timestamp, risk_score as riskScore, risk_level as riskLevel,
-           action_taken as actionTaken, provider, model, domains, checks_json as checksJson
+           action_taken as actionTaken, provider, model, domains, checks_json as checksJson,
+           check_texts as checkTexts
     FROM audit_entries
     WHERE timestamp >= @from AND timestamp <= @to
       AND (action_taken = 'block' OR risk_score >= 7)
     ORDER BY timestamp DESC
-  `).all({ from: range.from, to: range.to }) as IncidentRecord[];
+  `).all({ from: range.from, to: range.to }) as Array<IncidentRecord & { checkTexts: string | null }>;
+
+  // The quoted text is stored apart from the checks. Entries without any, among
+  // them all entries written before 0.7, are returned as stored.
+  return rows.map(({ checkTexts, ...row }) => checkTexts === null ? row : {
+    ...row,
+    checksJson: JSON.stringify(
+      withCheckTexts(row.checksJson, checkTexts).map((c) => ({ ...c, details: describeCheck(c) })),
+    ),
+  });
+}
+
+export interface ContentUsage {
+  /** Null for entries written before 0.7, which hold the full text. */
+  mode: string | null;
+  entries: number;
+  /** How many of them had their text erased later. */
+  erased: number;
+}
+
+/** How much of the text of the interactions the entries of a period hold. */
+export function getContentUsage(db: Database.Database, range: DateRange): ContentUsage[] {
+  return db.prepare(`
+    SELECT content_mode as mode, COUNT(*) as entries, COUNT(content_erased_at) as erased
+    FROM audit_entries
+    WHERE timestamp >= @from AND timestamp <= @to
+    GROUP BY content_mode
+    ORDER BY entries DESC
+  `).all({ from: range.from, to: range.to }) as ContentUsage[];
 }
 
 export interface ContentPackUsage {

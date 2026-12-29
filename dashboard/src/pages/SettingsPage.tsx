@@ -2,9 +2,15 @@ import { useEffect, useState } from "react";
 import { fetchHealth, type HealthInfo } from "@/lib/api";
 import { CheckCircle, XCircle, Shield, Database, Gauge } from "lucide-react";
 
+const LOG_CONTENT_LABELS: Record<HealthInfo["logContent"], string> = {
+  full: "Full text",
+  redacted: "Recognised personal data removed",
+  none: "No text",
+};
+
 export function SettingsPage() {
   const [health, setHealth] = useState<HealthInfo | null>(null);
-  const [chain, setChain] = useState<{ valid: boolean; entriesChecked: number } | null>(null);
+  const [chain, setChain] = useState<{ valid: boolean; entriesChecked: number; contentErased?: number } | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -48,6 +54,12 @@ export function SettingsPage() {
           ok={chain.valid}
         />
         <Row label="Hash Algorithm" value="SHA-256" />
+        <Row label="Text of Interactions" value={LOG_CONTENT_LABELS[health.logContent]} />
+        <Row
+          label="Text Erased After"
+          value={health.contentRetentionDays ? `${health.contentRetentionDays} days` : "Kept"}
+        />
+        {chain.contentErased ? <Row label="Entries With Erased Text" value={chain.contentErased.toLocaleString()} /> : null}
         <Row label="Storage" value="SQLite (WAL mode)" />
       </Section>
     </div>
