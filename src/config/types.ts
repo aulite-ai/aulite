@@ -27,6 +27,12 @@ export interface AuliteConfig {
       enabled: boolean;
       model: string;
       sampleRate: number;
+      /**
+       * What a triggered judge that gives no verdict means. Off (default): an
+       * unreadable verdict is a warning and an unreachable judge changes nothing.
+       * On: either one is scored at the block threshold.
+       */
+      failClosed?: boolean;
     };
     thresholds: {
       warn: number;
@@ -66,6 +72,7 @@ export const DEFAULT_CONFIG: AuliteConfig = {
       enabled: false,
       model: "claude-sonnet-4-6",
       sampleRate: 0.1,
+      failClosed: false,
     },
     thresholds: {
       warn: 4,

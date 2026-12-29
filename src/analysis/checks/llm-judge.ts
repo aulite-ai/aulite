@@ -31,6 +31,28 @@ export const JUDGE_UNAVAILABLE_CHECK = "llm-judge-unavailable";
  */
 export const JUDGE_TIMEOUT_MS = 15_000;
 
+/** How much of the interaction the judge is shown, in UTF-16 code units. */
+const JUDGED_TEXT_LIMIT = 4000;
+
+/**
+ * Error statuses the judged text itself can cause: a malformed or oversized
+ * request. They count as an unusable verdict, not as an outage, so that text
+ * crafted to make the judge API reject the request does not get the judge
+ * out of the way. Everything else (401, 403, 429, 5xx) is an outage.
+ */
+const CONTENT_DEPENDENT_STATUS: ReadonlySet<number> = new Set([400, 413, 422]);
+
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+
+/**
+ * The part of the interaction sent to the judge. Cutting a string can split a
+ * surrogate pair, and half a pair is not valid Unicode: an API may reject the
+ * whole request for it. Any lone surrogate is replaced, wherever it came from.
+ */
+export function judgedText(text: string): string {
+  return text.slice(0, JUDGED_TEXT_LIMIT).replace(LONE_SURROGATE, "\ufffd");
+}
+
 /** A score written as a plain decimal string, e.g. "8" or "7.5". */
 const NUMERIC_STRING = /^\d+(\.\d+)?$/;
 
@@ -45,7 +67,7 @@ function unusable(reason: string): CheckResult {
     check: JUDGE_UNUSABLE_CHECK,
     riskScore: 0,
     riskLevel: "none",
-    details: `LLM judge was consulted but its verdict could not be used (${reason}). Flagged for review instead of being treated as clean.`,
+    details: `LLM judge was consulted but its verdict could not be used (${reason}).`,
   };
 }
 
@@ -60,7 +82,7 @@ function unavailable(reason: string, logFields: Record<string, unknown> = {}): C
     check: JUDGE_UNAVAILABLE_CHECK,
     riskScore: 0,
     riskLevel: "none",
-    details: `LLM judge was triggered but could not be consulted (${reason}). The request keeps the score of the other checks.`,
+    details: `LLM judge was triggered but could not be consulted (${reason}).`,
   };
 }
 
@@ -126,7 +148,7 @@ export async function checkLlmJudge(
         messages: [
           {
             role: "user",
-            content: `Analyze this AI interaction for EU AI Act and anti-discrimination compliance risks:\n\n${text.slice(0, 4000)}`,
+            content: `Analyze this AI interaction for EU AI Act and anti-discrimination compliance risks:\n\n${judgedText(text)}`,
           },
         ],
       }),
@@ -139,6 +161,9 @@ export async function checkLlmJudge(
     return unavailable("the judge API could not be reached", { error: String(err) });
   }
 
+  if (CONTENT_DEPENDENT_STATUS.has(response.status)) {
+    return unusable(`the judge API rejected the request with HTTP ${response.status}`);
+  }
   if (!response.ok) return unavailable(`the judge API answered with HTTP ${response.status}`);
 
   let data: unknown;

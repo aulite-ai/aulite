@@ -4,10 +4,13 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 
 ## Unreleased
 
+### Added
+- `analysis.llmJudge.failClosed`: when on, a triggered judge that gives no verdict (unreachable, timed out, or an unreadable reply) is scored at the `block` threshold. Off by default.
+
 ### Security
 - **The entry hash now covers `domains`, `client_id` and `metadata`.** These three columns of an audit entry could be edited without breaking the chain. New entries store the format of their hash in a `hash_version` column, and the version is part of the hash, so an entry cannot be moved back to the older format. Entries written by earlier versions keep their hash and still verify; their three columns stay uncovered.
-
 - **The LLM judge has a time limit of 15 s.** The request to the judge had none, and the proxy waits for the judge before forwarding, so a hanging judge held the request open.
+- Text sent to the judge is cut without splitting a character in two, and an error the judged text can cause at the judge API (HTTP 400, 413, 422) counts as an unreadable verdict, not as an outage.
 
 ### Changed
 - A judge that gives no answer (unreachable, an error reply, a timeout) is recorded in the audit entry as an `llm-judge-unavailable` check with score 0. Before, it left a line in the server log only.
