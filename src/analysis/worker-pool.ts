@@ -14,14 +14,17 @@ import type { Reply, Task, WorkerSetup } from "./worker.js";
 /** From this length on, a text can take long enough to matter to the requests behind it. */
 const LONG_TEXT = 50_000;
 
-/** Two at least: one of them never takes a long text. More than four would only add memory. */
-const POOL_SIZE = Math.min(4, Math.max(2, availableParallelism() - 1));
+/** A shorter text that is not done after this time is slow, and treated like a long one. Usual are a few milliseconds. */
+const SLOW_AFTER_MS = 250;
+
+/** Two at least: one of them is always left to the short texts. More than three would mostly add memory. */
+const POOL_SIZE = Math.min(3, Math.max(2, availableParallelism() - 1));
 
 export interface Outcome {
   found: CheckResult[];
   recorded?: RecordedContent;
-  /** Patterns that were done with the text. */
-  patternsDone: number;
+  /** Patterns that were done with the text. Null if no thread was free for it at any time. */
+  patternsDone: number | null;
   /** Why the task is not complete, or null if it is. */
   stopped: "time" | "error" | null;
 }
@@ -30,8 +33,12 @@ interface Job {
   task: Task;
   long: boolean;
   found: CheckResult[];
-  timer: NodeJS.Timeout;
-  settle: (outcome: Pick<Outcome, "stopped" | "recorded">, patternsDone?: number) => void;
+  timers: NodeJS.Timeout[];
+  /** Its time is over. */
+  expired: boolean;
+  /** Counts the patterns that are done, from the moment it has had a thread. */
+  progress: Int32Array | null;
+  settle: (outcome: Pick<Outcome, "stopped" | "recorded">) => void;
 }
 
 interface Member {
@@ -44,6 +51,11 @@ interface Member {
 function lengthOf(task: Task): number {
   if (task.kind === "check") return task.requestText.length + task.responseText.length;
   return task.interaction.requestBody.length + (task.interaction.responseBody?.length ?? 0);
+}
+
+/** A message can be waiting behind a timer if this thread was busy. It is read first. */
+function after(ms: number, run: () => void): NodeJS.Timeout {
+  return setTimeout(() => setImmediate(run), ms);
 }
 
 /** The build has the compiled worker next to it. The sources need tsx, which a new thread has to load by itself. */
@@ -97,11 +109,12 @@ export class WorkerPool {
         task,
         long: lengthOf(task) >= LONG_TEXT,
         found: [],
-        // A message can be waiting behind the timer if this thread was busy: it is read first.
-        timer: setTimeout(() => setImmediate(() => this.expire(job)), limitMs),
-        settle: ({ stopped, recorded }, patternsDone = 0) => {
-          clearTimeout(job.timer);
-          resolve({ found: job.found, recorded, stopped, patternsDone });
+        timers: [after(limitMs, () => this.expire(job))],
+        expired: false,
+        progress: null,
+        settle: ({ stopped, recorded }) => {
+          job.timers.forEach(clearTimeout);
+          resolve({ found: job.found, recorded, stopped, patternsDone: job.progress && Atomics.load(job.progress, 0) });
         },
       };
       this.waiting.push(job);
@@ -147,9 +160,13 @@ export class WorkerPool {
     }
   }
 
+  private longRunning(): number {
+    return [...this.members].filter(({ job }) => job?.long).length;
+  }
+
   private dispatch(): void {
     // One thread is always left to short texts: long ones cannot hold up all others.
-    let longRunning = [...this.members].filter(({ job }) => job?.long).length;
+    let longRunning = this.longRunning();
     for (const job of [...this.waiting]) {
       if (job.long && longRunning >= this.size - 1) continue;
       const free = [...this.members].find((member) => member.job === null) ?? this.addIfPossible();
@@ -158,8 +175,11 @@ export class WorkerPool {
       this.waiting.splice(this.waiting.indexOf(job), 1);
       free.job = job;
       free.progress[0] = 0;
+      job.progress = free.progress;
+      job.found = []; // it can have had a thread before
       free.worker.ref();
       free.worker.postMessage(job.task);
+      if (!job.long) job.timers.push(after(SLOW_AFTER_MS, () => this.treatAsLong(free, job)));
     }
   }
 
@@ -173,14 +193,12 @@ export class WorkerPool {
     member.job = null;
     member.worker.unref();
     if ("failed" in message) this.onError(message.failed);
-    job.settle(
-      "failed" in message ? { stopped: "error" } : { stopped: null, recorded: message.recorded },
-      Atomics.load(member.progress, 0),
-    );
+    job.settle("failed" in message ? { stopped: "error" } : { stopped: null, recorded: message.recorded });
     this.dispatch();
   }
 
   private expire(job: Job): void {
+    job.expired = true;
     const waiting = this.waiting.indexOf(job);
     if (waiting >= 0) {
       this.waiting.splice(waiting, 1);
@@ -188,11 +206,25 @@ export class WorkerPool {
       return;
     }
     const member = [...this.members].find((m) => m.job === job);
-    if (!member) return; // done in the meantime
+    if (member) void this.stop(member, job);
+  }
+
+  /** A short text turned out to be slow. If it has the last thread, it waits for its turn among the long ones. */
+  private treatAsLong(member: Member, job: Job): void {
+    if (member.job !== job || !this.members.has(member)) return;
+    job.long = true;
+    if (this.longRunning() >= this.size) void this.stop(member, job);
+  }
+
+  /** Stop the thread of a task, wherever it is. What it has found arrives until it has ended. */
+  private async stop(member: Member, job: Job): Promise<void> {
     this.members.delete(member);
-    member.job = null;
-    void member.worker.terminate();
-    job.settle({ stopped: "time" }, Atomics.load(member.progress, 0));
+    await member.worker.terminate();
+    if (member.job === job) { // and not done at the last moment
+      member.job = null;
+      if (job.expired) job.settle({ stopped: "time" });
+      else this.waiting.push(job);
+    }
     this.dispatch();
   }
 
@@ -202,7 +234,7 @@ export class WorkerPool {
     const { job } = member;
     member.job = null;
     this.onError(reason);
-    job?.settle({ stopped: "error" }, Atomics.load(member.progress, 0));
+    job?.settle({ stopped: "error" });
     this.dispatch();
   }
 }

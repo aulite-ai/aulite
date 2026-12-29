@@ -24,7 +24,7 @@ OpenAI-compatible chat completions endpoint. Forwards requests to the configured
 - `413` — the request body is larger than `server.maxBodyMb`; it is neither recorded nor forwarded
 - `429` — rate limit exceeded
 - `502` — upstream provider error
-- `503` — the audit log cannot be written, so nothing is forwarded
+- `503` — nothing is forwarded, because the audit log cannot be written (`audit_unavailable`) or the server is about to stop (`server_stopping`)
 
 ### Blocked Response (403)
 

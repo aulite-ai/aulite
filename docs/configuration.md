@@ -89,7 +89,7 @@ How much text the log keeps, and for how long, is described in [Text and Persona
 
 **Enforcing** — requests with risk score >= `block` threshold are rejected with HTTP 403 before reaching the AI provider. Use after tuning thresholds.
 
-Only requests are blocked. An answer is checked after the provider has sent it and is always delivered: an answer that scores at or above `block` is recorded with its score and the action `warn`.
+Only requests are blocked. An answer is checked after the provider has sent it and is always delivered: an answer that scores at or above `block` is recorded with its score and the action `warn`, and is listed with the incidents.
 
 ## Thresholds
 
@@ -103,7 +103,7 @@ Only requests are blocked. An answer is checked after the provider has sent it a
 
 ## Long Texts and Slow Rules
 
-The patterns for personal data and for the rules run in threads of their own, two to four depending on the processor. Other requests are served meanwhile, and one thread is always left to texts under 50,000 characters.
+The patterns for personal data and for the rules run in threads of their own, two or three depending on the processor. Other requests are served meanwhile. One thread is always left to short texts: a text of 50,000 characters or more does not get it, and a shorter one that takes longer than a quarter of a second has to give it back and wait its turn.
 
 `checkTimeoutSeconds` limits how long the patterns may take with one text, including the time it waits for a free thread. A text of 10 MB usually takes one to two seconds. A rule of your own can take far longer if it [repeats a repetition](domains.md#adding-custom-rules).
 

@@ -98,19 +98,25 @@ async function main(): Promise<void> {
     });
   });
 
-  let stopping = false;
+  let stoppingSince = 0;
   const shutdown = async () => {
-    if (stopping) process.exit(1); // asked twice
-    stopping = true;
+    if (stoppingSince > 0) {
+      // `npm start` passes on a Ctrl-C that the terminal has sent already. Only a later one means "at once".
+      if (Date.now() - stoppingSince > 1000) process.exit(1);
+      return;
+    }
+    stoppingSince = Date.now();
     logger.info("Shutting down...");
-    // Requests under way may finish, and an answer that a client has must get its entry.
-    const started = Date.now();
-    await Promise.race([
-      new Promise((resolve) => server.close(resolve)),
-      new Promise((resolve) => setTimeout(resolve, SHUTDOWN_LIMIT_MS)),
-    ]);
-    const missing = await auditLog.complete(SHUTDOWN_LIMIT_MS - (Date.now() - started));
-    if (missing > 0) logger.error("Stopped before all delivered answers were in the audit log", { missing });
+    const closed = new Promise((resolve) => server.close(resolve));
+    // A connection that is kept open ends as soon as its last answer is out.
+    setInterval(() => { if ("closeIdleConnections" in server) server.closeIdleConnections(); }, 50);
+
+    const { cutShort, lost } = await auditLog.requests.finish(SHUTDOWN_LIMIT_MS);
+    if (cutShort > 0) logger.warn("Requests were cut short, and recorded as far as they went", { requests: cutShort });
+    if (lost > 0) logger.error("The audit log could not be written: entries are lost", { entries: lost });
+
+    const rest = Math.max(500, SHUTDOWN_LIMIT_MS - (Date.now() - stoppingSince));
+    await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, rest))]);
     db.close();
     process.exit(0);
   };

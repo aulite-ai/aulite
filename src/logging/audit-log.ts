@@ -7,6 +7,7 @@ import { checkPii } from "../analysis/checks/pii.js";
 import { wellFormed } from "../analysis/text.js";
 import { LOG_CONTENT_MODES, type LogContentMode } from "../config/types.js";
 import { contentState, recordContent, type RecordedContent } from "./entry-content.js";
+import { OpenRequests } from "./open-requests.js";
 
 export interface AuditEntry {
   requestBody: string;
@@ -304,23 +305,8 @@ export class AuditLog {
     });
   }
 
-  /** Entries on their way, for answers that the clients already have. */
-  private readonly expected = new Set<Promise<void>>();
-
-  /** Announce that an entry is on its way, so that `complete` waits for it. */
-  expect(entry: Promise<void>): void {
-    this.expected.add(entry);
-    void entry.finally(() => this.expected.delete(entry));
-  }
-
-  /** Wait until every announced entry is written, for at most `limitMs`. Returns how many are not. */
-  async complete(limitMs: number): Promise<number> {
-    let timer: NodeJS.Timeout | undefined;
-    const limit = new Promise((resolve) => { timer = setTimeout(resolve, limitMs); });
-    await Promise.race([Promise.all(this.expected), limit]);
-    clearTimeout(timer);
-    return this.expected.size;
-  }
+  /** The requests that are under way, see there. */
+  readonly requests = new OpenRequests(this);
 
   append(entry: AuditEntry): string {
     const id = uuidv4();

@@ -13,7 +13,7 @@
 9. **Audit log** — write to SQLite with hash chain
 10. Return response to client
 
-For streaming requests, steps 8-9 run asynchronously after the stream completes. When the server is stopped, it waits up to 8 seconds for requests under way and for the entries of delivered answers.
+For streaming requests, steps 8-9 run asynchronously after the stream completes. When the server is told to stop, it forwards nothing more and waits up to 8 seconds for the requests under way. What is not finished by then is recorded as far as it went.
 
 ## Analysis Pipeline
 
@@ -43,7 +43,9 @@ Entry 3: prev_hash = entry_hash₂,  entry_hash = sha256(...)
 
 If any entry is modified, the chain breaks. Verification: `GET /verify`.
 
-An answer is not delivered without an entry: if the log cannot be written, the request fails. A streamed answer has left before its entry can be complete; if that entry cannot be written, Aulite forwards no further request (`503`) until it is.
+Every request that was forwarded gets an entry. An answer is not delivered without one: if the log cannot be written, the request fails. A streamed answer has left before its entry can be complete. An entry that cannot be written is kept, and Aulite forwards no further request (`503`) until it is in the log. Only a crash or a forced stop can lose it.
+
+Where an entry needs a remark, it is in `metadata`: `cutShortByStop` (the server stopped before the request was finished), `answerNotAnalysed`, `scoredForBlocking` (the answer was delivered, a request with its score would have been blocked), `answeredAt` (the entry was written later than the answer) and `textNotWritten`.
 
 The entry hash covers the entry's id, sequence, timestamp, previous hash, provider, model, risk score, risk level, action, check results, content pack, domains, client id, metadata, subscriber certificate, and a salted digest of the text: the request, the response and the passages the checks quote. The text itself can be left out, redacted, or erased later without breaking the chain: see [Text and Personal Data in the Audit Log](data-protection.md).
 

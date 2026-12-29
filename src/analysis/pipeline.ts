@@ -94,6 +94,7 @@ export async function runPipeline(
  */
 function unfinished({ patternsDone, stopped }: Outcome, rules: CompiledRule[], config: AuliteConfig): CheckResult {
   const patterns = PII_PATTERN_COUNT + rules.length;
+  const done = patternsDone ?? 0;
   const { mode, thresholds } = config.analysis;
   const enforcing = mode === "enforcing";
   // Above the scale, a threshold says that nothing is to be blocked.
@@ -103,14 +104,16 @@ function unfinished({ patternsDone, stopped }: Outcome, rules: CompiledRule[], c
   const seconds = checkLimitMs(config) / 1000;
   const cause = stopped === "time" ? `did not finish within ${seconds} s` : "stopped with an error";
   // Names the rule to look at, if it is the rule that is slow and not the text that is long.
-  const next = patternsDone < PII_PATTERN_COUNT ? "pii" : rules[patternsDone - PII_PATTERN_COUNT]?.rule.category;
-  logger.warn("The pattern checks did not finish", { cause, patternsDone, patterns, next });
+  const running = done < PII_PATTERN_COUNT ? "pii" : rules[done - PII_PATTERN_COUNT]?.rule.category;
+  logger.warn("The pattern checks did not finish", {
+    cause, patternsDone: done, patterns, ...(patternsDone === null ? { waited: "no thread was free" } : { running }),
+  });
   return {
     check: CHECKS_UNFINISHED,
     riskScore,
     riskLevel: scoreToLevel(riskScore),
     details:
-      `The pattern checks ${cause}: ${patternsDone} of ${patterns} patterns had read the text. ` +
+      `The pattern checks ${cause}: ${done} of ${patterns} patterns had read the text. ` +
       (enforcing ? "Scored for blocking, because the text was not checked completely." : "Flagged for review instead of being treated as clean."),
   };
 }

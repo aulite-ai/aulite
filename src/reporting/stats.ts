@@ -182,7 +182,7 @@ export function getIncidents(db: Database.Database, range: DateRange): IncidentR
            check_texts as checkTexts
     FROM audit_entries
     WHERE timestamp >= @from AND timestamp <= @to
-      AND (action_taken = 'block' OR risk_score >= 7)
+      AND (action_taken = 'block' OR risk_score >= 7 OR metadata LIKE '%"scoredForBlocking":true%')
     ORDER BY timestamp DESC
   `).all({ from: range.from, to: range.to }) as Array<IncidentRecord & { checkTexts: string | null }>;
 

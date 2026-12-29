@@ -48,8 +48,8 @@ parentPort!.on("message", (task: Task) => {
     }
     // Reported one by one, so that what was found is known even if the rest is never done.
     for (const found of steps(task.requestText, task.responseText)) {
-      Atomics.add(patternsDone, 0, 1);
       if (found) reply({ found });
+      Atomics.add(patternsDone, 0, 1);
     }
     reply({ done: true });
   } catch (err) {

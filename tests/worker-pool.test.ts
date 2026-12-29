@@ -7,11 +7,12 @@ import { checkKeywords } from "../src/analysis/checks/keywords.js";
 import { checkPii, PII_PATTERN_COUNT } from "../src/analysis/checks/pii.js";
 import { runPipeline } from "../src/analysis/pipeline.js";
 import { readings } from "../src/analysis/text.js";
-import { WorkerPool } from "../src/analysis/worker-pool.js";
+import { poolFor, WorkerPool } from "../src/analysis/worker-pool.js";
 import type { AuliteConfig, LogContentMode } from "../src/config/types.js";
 import { AuditLog } from "../src/logging/audit-log.js";
 import { initDatabase } from "../src/logging/schema.js";
 import { createServer } from "../src/proxy/server.js";
+import { getIncidents } from "../src/reporting/stats.js";
 import { loadRulePacks } from "../src/rules/loader.js";
 import type { CompiledRule } from "../src/rules/types.js";
 
@@ -86,7 +87,37 @@ describe("The threads for the patterns", () => {
     const outcomes = await Promise.all(long);
     expect(performance.now() - start).toBeLessThan(2500);
     expect(outcomes.map((o) => o.stopped)).toEqual(Array(6).fill("time"));
-    expect(outcomes.filter((o) => o.patternsDone === 0).length).toBeGreaterThanOrEqual(3);
+    expect(outcomes.filter((o) => o.patternsDone === null).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("take a short text that is slow for a long one", { timeout: 20_000 }, async () => {
+    await open(RULES, 2).warmUp();
+    let slowDone = 0;
+    const slow = Array.from({ length: 4 }, () => pool.run(check(`first ${SLOW_TEXT}`), 4000).finally(() => slowDone++));
+    // Each of them can have the last thread for a moment, and none of them keeps it.
+    expect(await pool.run(check("last"), 10_000)).toMatchObject({ stopped: null, found: [{}] });
+    expect(slowDone).toBe(0);
+
+    const outcomes = await Promise.all(slow);
+    expect(outcomes.map((o) => o.stopped)).toEqual(Array(4).fill("time"));
+    // What was found before a text had to wait again is kept, and not counted twice.
+    for (const { found, patternsDone } of outcomes) {
+      expect(found).toHaveLength(1);
+      expect(patternsDone).toBe(PII_PATTERN_COUNT + 1);
+    }
+    expect(errors).toEqual([]);
+  });
+
+  it("report everything that was found before they were stopped", async () => {
+    // Fast rules, so that the time is over between a finding and the next one.
+    const rules = Array.from({ length: 300 }, (_, i) => rule(`r${i}`, "\\bfirst\\b"));
+    await open(rules, 3).warmUp();
+    const text = "first ".repeat(8000);
+    const outcomes = await Promise.all(Array.from({ length: 40 }, (_, i) => pool.run(check(text), 5 + i * 3)));
+    expect(outcomes.some((o) => o.stopped === "time")).toBe(true);
+    for (const { found, patternsDone } of outcomes) {
+      expect(found.length).toBeGreaterThanOrEqual(Math.max(0, (patternsDone ?? 0) - PII_PATTERN_COUNT));
+    }
   });
 
   it("report a check that fails, and go on", async () => {
@@ -112,7 +143,7 @@ describe("The threads for the patterns", () => {
     const rules = [{ ...RULES[0], notCloneable: () => 0 }];
     await expect(open(rules).warmUp()).rejects.toThrow();
     // While running, such a failure ends in a check that is not complete, not in a crash.
-    expect(await pool.run(check("first"), 200)).toMatchObject({ stopped: "time", patternsDone: 0 });
+    expect(await pool.run(check("first"), 200)).toMatchObject({ stopped: "time", patternsDone: null });
     expect(errors).toHaveLength(1);
   });
 
@@ -145,7 +176,7 @@ describe("A text whose checks do not finish", () => {
     server: { port: 0, host: "127.0.0.1" },
     provider: { default: "openai", openai: { baseUrl: "http://upstream.invalid", apiKey: "key" } },
     analysis: {
-      mode, domains: [], rulesDir: dir, checkTimeoutSeconds: 0.3,
+      mode, domains: [], rulesDir: dir, checkTimeoutSeconds: 0.5,
       llmJudge: { enabled: false, model: "", sampleRate: 0 }, thresholds,
     },
     logging: { database: ":memory:", content },
@@ -155,11 +186,13 @@ describe("A text whose checks do not finish", () => {
     vi.stubGlobal("fetch", upstream);
     return upstream;
   };
-  const send = (cfg: AuliteConfig, content: string, fields: object = {}) =>
-    createServer(cfg, log).request("/v1/chat/completions", {
+  const send = async (cfg: AuliteConfig, content: string) => {
+    await poolFor(cfg).warmUp(); // the time limit is so short that starting a thread could exceed it
+    return createServer(cfg, log).request("/v1/chat/completions", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: "gpt-x", messages: [{ role: "user", content }], ...fields }),
+      body: JSON.stringify({ model: "gpt-x", messages: [{ role: "user", content }] }),
     });
+  };
   const row = () => db.prepare("SELECT * FROM audit_entries ORDER BY sequence DESC LIMIT 1").get() as Record<string, string | number | null>;
   const checks = () => JSON.parse(row().checks_json as string) as Array<{ check: string; details: string; riskScore: number }>;
 
@@ -170,11 +203,12 @@ describe("A text whose checks do not finish", () => {
     ["enforcing", { warn: 4, block: 11 }, "warn", 10],
     ["advisory", { warn: 11, block: 11 }, "pass", 10],
   ] as const)("is never counted as clean: %s, %j", async (mode, thresholds, action, score) => {
+    await poolFor(config(mode)).warmUp();
     const result = await runPipeline(`first ${SLOW_TEXT}`, null, config(mode, thresholds));
     expect(result).toMatchObject({ action, overallScore: score });
     expect(result.checks.map((c) => c.check)).toEqual(["keywords", "checks-unfinished"]);
     const total = PII_PATTERN_COUNT + RULES.length;
-    expect(result.checks[1].details).toContain(`did not finish within 0.3 s: ${total - 2} of ${total} patterns had read the text`);
+    expect(result.checks[1].details).toContain(`did not finish within 0.5 s: ${total - 2} of ${total} patterns had read the text`);
   });
 
   it("is not forwarded in enforcing mode, and recorded", async () => {
@@ -216,7 +250,9 @@ describe("A text whose checks do not finish", () => {
 
   it("is redacted in a thread of its own otherwise", async () => {
     answerWith("Write to jane.doe@example.com");
-    expect((await send(config("advisory", undefined, "redacted"), "first jane.doe@example.com")).status).toBe(200);
+    const cfg = config("advisory", undefined, "redacted");
+    cfg.analysis.checkTimeoutSeconds = 20;
+    expect((await send(cfg, "first jane.doe@example.com")).status).toBe(200);
     expect(row().request_body).toMatch(/"first \[/);
     expect(JSON.stringify(row())).not.toContain("jane");
     expect(log.verify()).toEqual({ valid: true, entriesChecked: 1 });
@@ -243,21 +279,134 @@ describe("An answer that scores for blocking", () => {
     });
     expect(res.status).toBe(200);
     expect(await res.text()).toContain("facial expression");
-    expect(await log.complete(5_000)).toBe(0);
+    expect(await log.requests.finish(5_000)).toEqual({ cutShort: 0, lost: 0 });
     expect(db.prepare("SELECT action_taken, risk_score FROM audit_entries").all()).toEqual([{ action_taken: "warn", risk_score: 10 }]);
     db.close();
     vi.unstubAllGlobals();
   });
 });
 
-describe("Entries that are on their way", () => {
-  it("are waited for, but not forever", async () => {
+describe("What the first analysis found", () => {
+  it("stays in the entry if the answer takes the finding away, and an answer that scores for blocking is an incident", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "aulite-merge-"));
+    mkdirSync(join(dir, "base"));
+    writeFileSync(join(dir, "base", "rules.yml"), JSON.stringify([
+      { pattern: "social scoring(?!.{0,200}allowed)", category: "scoring", score: 5, articleRef: "Art. 5" },
+      { pattern: "marker", category: "marker", score: 6, articleRef: "Art. 1" },
+    ]));
     const db = initDatabase(":memory:");
     const log = new AuditLog(db);
-    expect(await log.complete(5_000)).toBe(0);
-    log.expect(new Promise((resolve) => setTimeout(resolve, 50)));
-    log.expect(new Promise(() => {}));
-    expect(await log.complete(150)).toBe(1);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: "allowed marker" } }] }))));
+    const res = await createServer({
+      server: { port: 0, host: "127.0.0.1" },
+      provider: { default: "openai", openai: { baseUrl: "http://upstream.invalid", apiKey: "key" } },
+      analysis: { mode: "enforcing", domains: [], rulesDir: dir, llmJudge: { enabled: false, model: "", sampleRate: 0 }, thresholds: { warn: 4, block: 6 } },
+      logging: { database: ":memory:" },
+    }, log).request("/v1/chat/completions", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messages: [{ role: "user", content: "social scoring" }] }),
+    });
+    expect(res.status).toBe(200);
+    const incidents = getIncidents(db, { from: "2000", to: "3000" });
+    expect(incidents).toMatchObject([{ actionTaken: "warn", riskScore: 6 }]);
+    expect((JSON.parse(incidents[0].checksJson) as Array<{ articleRef: string }>).map((c) => c.articleRef)).toEqual(["Art. 5", "Art. 1"]);
     db.close();
+    vi.unstubAllGlobals();
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("Requests under way", () => {
+  let db: Database.Database;
+  let log: AuditLog;
+  beforeEach(() => { db = initDatabase(":memory:"); log = new AuditLog(db); });
+  afterEach(() => { db.close(); vi.unstubAllGlobals(); });
+
+  const config = (content: LogContentMode = "full"): AuliteConfig => ({
+    server: { port: 0, host: "127.0.0.1" },
+    provider: { default: "openai", openai: { baseUrl: "http://upstream.invalid", apiKey: "key" } },
+    analysis: { mode: "advisory", domains: ["hr"], llmJudge: { enabled: false, model: "", sampleRate: 0 }, thresholds: { warn: 4, block: 7 } },
+    logging: { database: ":memory:", content },
+  });
+  const request = (stream: boolean) => ({
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model: "gpt-x", stream, messages: [{ role: "user", content: "Reject jane.doe@example.com" }] }),
+  });
+  const rows = () => db.prepare("SELECT * FROM audit_entries ORDER BY sequence").all() as Array<Record<string, string | null>>;
+
+  it("get an entry when the server stops before the provider has answered, and only one", async () => {
+    let answer = (_: Response): void => {};
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { answer = resolve; })));
+    const app = createServer(config(), log);
+    const pending = app.request("/v1/chat/completions", request(false));
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+
+    expect(await log.requests.finish(100)).toEqual({ cutShort: 1, lost: 0 });
+    expect(rows()).toMatchObject([{ action_taken: "error", response_body: null, metadata: '{"cutShortByStop":true}' }]);
+    expect(JSON.parse(rows()[0].checks_json!)).toMatchObject([{ check: "pii" }]);
+
+    // An answer that comes after that is not delivered: the entry says that there was none.
+    answer(new Response(JSON.stringify({ choices: [] })));
+    expect((await pending).status).toBe(502);
+    expect(rows()).toHaveLength(1);
+
+    const late = await app.request("/v1/chat/completions", request(false));
+    expect(late.status).toBe(503);
+    expect(late.headers.get("connection")).toBe("close");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(log.verify()).toEqual({ valid: true, entriesChecked: 1 });
+  });
+
+  it.each(["full", "redacted", "none"] as const)("get an entry with what was streamed until the server stopped (%s)", async (content) => {
+    const chunk = `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "Dear Jane" } }] })}\n\n`;
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new ReadableStream({
+      start(c) { c.enqueue(new TextEncoder().encode(chunk)); }, // and never ends
+    }))));
+    const res = await createServer(config(content), log).request("/v1/chat/completions", request(true));
+    await res.body!.getReader().read();
+
+    expect(await log.requests.finish(50)).toEqual({ cutShort: 1, lost: 0 });
+    const removed = "[removed: could not be redacted in time]";
+    expect(rows()).toMatchObject([{
+      action_taken: "warn", metadata: '{"cutShortByStop":true}',
+      response_body: { full: "Dear Jane", redacted: removed, none: null }[content],
+    }]);
+    if (content !== "full") expect(JSON.stringify(rows())).not.toMatch(/jane/i);
+    expect(log.verify()).toEqual({ valid: true, entriesChecked: 1 });
+  });
+
+  it("are waited for as long as needed, and no longer", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      return new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content: "fine" } }] }));
+    }));
+    const pending = createServer(config(), log).request("/v1/chat/completions", request(false));
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+    const start = performance.now();
+    expect(await log.requests.finish(5_000)).toEqual({ cutShort: 0, lost: 0 });
+    expect(performance.now() - start).toBeLessThan(2_000);
+    expect((await pending).status).toBe(200);
+    expect(rows()).toMatchObject([{ action_taken: "warn", metadata: null }]);
+  });
+
+  it("are not forwarded if the log failed while they were checked", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}")));
+    const refusal = vi.spyOn(log.requests, "refusal").mockReturnValueOnce(null).mockReturnValueOnce("unwritable");
+    expect((await createServer(config(), log).request("/v1/chat/completions", request(false))).status).toBe(503);
+    expect(refusal).toHaveBeenCalledTimes(2);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("get their entry later if the database refuses it, and no answer until then", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ choices: [] }))));
+    const append = log.append.bind(log);
+    const broken = vi.spyOn(log, "append").mockImplementation(() => { throw Object.assign(new Error("full"), { code: "SQLITE_FULL" }); });
+    const app = createServer(config(), log);
+    expect((await app.request("/v1/chat/completions", request(false))).status).toBe(502);
+    expect((await app.request("/v1/chat/completions", request(false))).status).toBe(503);
+    broken.mockImplementation(append);
+    expect((await app.request("/v1/chat/completions", request(false))).status).toBe(200);
+    expect(rows().map((r) => r.action_taken)).toEqual(["error", "warn"]);
+    expect(rows()[0].metadata).toContain("answeredAt");
   });
 });

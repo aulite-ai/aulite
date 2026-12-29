@@ -9,6 +9,8 @@ export interface StreamForwardResult {
   provider: string;
   model: string | null;
   contentPromise: Promise<string>;
+  /** The answer as far as it has arrived. */
+  contentSoFar: () => string;
 }
 
 /**
@@ -103,6 +105,7 @@ export async function forwardStreamingRequest(
     provider: upstream.provider,
     model: upstream.model,
     contentPromise,
+    contentSoFar: () => answer.toString(),
   };
 }
 
