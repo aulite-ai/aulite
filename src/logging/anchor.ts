@@ -15,6 +15,7 @@ import {
   createHashedRekord,
   getRekorEntry,
   extractHashFromBody,
+  extractPublicKeyFromBody,
   verifyInclusionProofOffline,
   type RekorInclusionProof,
   type RekorOptions,
@@ -50,10 +51,44 @@ export interface AnchorRecord {
 
 export interface AnchorVerifyResult {
   valid: boolean;
+  /** Anchors submitted to the transparency log. */
   anchorsChecked: number;
+  /**
+   * Checkpoints that were signed and never reached the log. They prove nothing
+   * to an outsider, but one that no longer matches the chain is a problem.
+   */
+  checkpointsChecked: number;
   inclusionChecked: number;
   inclusionValid: number;
+  /**
+   * Anchors made with the deployment key given to the check whose inclusion
+   * in the transparency log was proven offline. Only these count as
+   * published: that a row calls itself anchored is a column in the database,
+   * and a row vouches for itself with whatever key is stored beside it.
+   * Counted per anchored chain head, not per row.
+   */
+  proven: number;
+  /** Sequence of the last entry such an anchor covers; null when there is none. */
+  provenThrough: number | null;
+  /** Anchors made with the deployment key and recorded as published, with no proof to check. */
+  unproven: number;
+  /** Anchors and checkpoints made with any other key. Counted only when a deployment key is given. */
+  otherKeys: number;
   problems: string[];
+}
+
+export interface AnchorVerifyOptions {
+  /** Public key of the deployment: SPKI DER, base64. */
+  deploymentKey?: string | null;
+}
+
+/** A PEM public key (or certificate) as SPKI DER, base64; null if it cannot be read. */
+function spkiOf(pem: string): string | null {
+  try {
+    return (createPublicKey(pem).export({ type: "spki", format: "der" }) as Buffer).toString("base64");
+  } catch {
+    return null;
+  }
 }
 
 interface AnchorRow {
@@ -105,6 +140,18 @@ function rowToRecord(r: AnchorRow): AnchorRecord {
   };
 }
 
+/** The deployment's signing key if it exists at `path`, or null. Never creates one. */
+export function loadSigningKey(path = DEFAULT_KEY_PATH): SigningKey | null {
+  if (!existsSync(path)) return null;
+  try {
+    const privateKey = createPrivateKey(readFileSync(path, "utf-8"));
+    const publicKey = createPublicKey(privateKey);
+    return { privateKey, publicKey, publicKeyPem: publicKey.export({ type: "spki", format: "pem" }) as string };
+  } catch {
+    return null;
+  }
+}
+
 export function loadOrCreateSigningKey(path = DEFAULT_KEY_PATH): SigningKey {
   if (existsSync(path)) {
     const privateKey = createPrivateKey(readFileSync(path, "utf-8"));
@@ -142,22 +189,35 @@ export function verifyArtifactSignature(artifact: string, signatureB64: string, 
   }
 }
 
-export function verifyAnchorsAgainstChain(db: Database.Database): AnchorVerifyResult {
-  const rows = db
-    .prepare("SELECT * FROM anchors WHERE status != 'failed' ORDER BY anchored_sequence ASC")
-    .all() as AnchorRow[];
+/**
+ * Compare every anchor and every locally signed checkpoint with the chain.
+ * Rows marked as failed are checked too: the mark is a column anyone who can
+ * write to the database can set.
+ */
+export function verifyAnchorsAgainstChain(db: Database.Database, options: AnchorVerifyOptions = {}): AnchorVerifyResult {
+  const rows = db.prepare("SELECT * FROM anchors ORDER BY anchored_sequence ASC").all() as AnchorRow[];
 
   const problems: string[] = [];
+  let anchorsChecked = 0;
+  let checkpointsChecked = 0;
   let inclusionChecked = 0;
   let inclusionValid = 0;
+  const provenHeads = new Set<string>();
+  const unprovenHeads = new Set<string>();
+  const otherHeads = new Set<string>();
+  let provenThrough: number | null = null;
 
   for (const r of rows) {
     const seq = r.anchored_sequence;
+    const before = problems.length;
+    if (r.status === "failed") checkpointsChecked++;
+    else anchorsChecked++;
 
     if (!verifyArtifactSignature(r.artifact, r.signature, r.public_key)) {
       problems.push(`anchor seq=${seq}: signature invalid`);
       continue;
     }
+    const signer = spkiOf(r.public_key);
 
     if (sha256Hex(r.artifact) !== r.artifact_sha256) {
       problems.push(`anchor seq=${seq}: artifact hash mismatch`);
@@ -178,24 +238,47 @@ export function verifyAnchorsAgainstChain(db: Database.Database): AnchorVerifyRe
     }
 
     const proof = parseInclusionProof(r.inclusion_proof_json);
+    let proven = false;
     if (proof && r.rekor_body) {
       inclusionChecked++;
       const result = verifyInclusionProofOffline(r.rekor_body, proof);
       const bound = extractHashFromBody(r.rekor_body) === r.artifact_sha256;
-      if (result.valid && bound) {
+      // The log entry must be the one this row describes: same hash, same key.
+      const loggedKey = extractPublicKeyFromBody(r.rekor_body);
+      const sameKey = loggedKey !== null && signer !== null && spkiOf(loggedKey) === signer;
+      if (result.valid && bound && sameKey) {
         inclusionValid++;
+        proven = true;
       } else {
-        const reason = !result.valid ? result.reason : "Rekor entry does not attest this anchor's hash";
+        const reason = !result.valid
+          ? result.reason
+          : !bound ? "Rekor entry does not attest this anchor's hash" : "Rekor entry was made with another key";
         problems.push(`anchor seq=${seq}: Rekor inclusion proof invalid (${reason})`);
       }
     }
+
+    if (problems.length > before || !options.deploymentKey) continue;
+    if (signer !== options.deploymentKey) {
+      otherHeads.add(`${signer}:${r.artifact_sha256}`);
+    } else if (proven) {
+      provenHeads.add(r.artifact_sha256);
+      if (provenThrough === null || seq > provenThrough) provenThrough = seq;
+    } else if (r.status === "anchored") {
+      unprovenHeads.add(r.artifact_sha256);
+    }
   }
+  for (const head of provenHeads) unprovenHeads.delete(head);
 
   return {
     valid: problems.length === 0,
-    anchorsChecked: rows.length,
+    anchorsChecked,
+    checkpointsChecked,
     inclusionChecked,
     inclusionValid,
+    proven: provenHeads.size,
+    provenThrough,
+    unproven: unprovenHeads.size,
+    otherKeys: otherHeads.size,
     problems,
   };
 }

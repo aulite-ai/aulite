@@ -9,7 +9,8 @@ import { AuditLog } from "./logging/audit-log.js";
 import { createServer } from "./proxy/server.js";
 import { loadRulePacks, resolveRulesDir } from "./rules/loader.js";
 import { getContentPack } from "./rules/content-pack.js";
-import { Anchorer, loadOrCreateSigningKey } from "./logging/anchor.js";
+import { readCertificate, deploymentKeyOf } from "./attestation/certificate.js";
+import { Anchorer, loadOrCreateSigningKey, loadSigningKey, DEFAULT_KEY_PATH } from "./logging/anchor.js";
 import { printBanner, logger } from "./utils/logger.js";
 import { readVersionInfo } from "./version.js";
 
@@ -27,6 +28,28 @@ function main(): void {
   if (contentPack.status === "modified") {
     logger.warn("Rule content differs from its manifest", { problems: contentPack.problems.slice(0, 10) });
   }
+
+  const deploymentKey = config.subscriber?.certificate ? loadSigningKey(config.anchor?.keyPath ?? DEFAULT_KEY_PATH) : null;
+  const certificate = readCertificate(config.subscriber?.certificate, {
+    deploymentKey: deploymentKey ? deploymentKeyOf(deploymentKey.publicKey) : null,
+  });
+  if (certificate.status === "invalid" || certificate.status === "untrusted" || certificate.status === "unbound" || certificate.status === "not-yet-valid") {
+    logger.warn("Subscriber certificate not accepted; evidence is recorded without it", {
+      status: certificate.status,
+      problem: certificate.problem,
+    });
+  } else if (certificate.status === "expired") {
+    logger.warn("Subscriber certificate has expired; entries are recorded as written under an expired certificate", {
+      serial: certificate.certificate?.serial,
+      validUntil: certificate.certificate?.validUntil,
+    });
+  }
+  const subscriberLine =
+    certificate.certificate && (certificate.status === "verified" || certificate.status === "expired")
+      ? `${certificate.certificate.subscriber} (${certificate.certificate.serial}, ${
+          certificate.status === "expired" ? "expired" : "valid until"
+        } ${certificate.certificate.validUntil})`
+      : certificate.status === "none" ? undefined : `certificate not accepted (${certificate.status})`;
 
   if (config.anchor?.enabled) {
     const signingKey = loadOrCreateSigningKey(config.anchor.keyPath);
@@ -55,6 +78,7 @@ function main(): void {
       domains: config.analysis.domains,
       rulesLoaded: rules.length,
       content: `${contentPack.name} ${contentPack.version} (${contentPack.status})`,
+      subscriber: subscriberLine,
       auth: !!config.auth?.apiKeys?.length,
       rateLimit: config.rateLimit?.requestsPerMinute,
       dashboard: hasDashboard,

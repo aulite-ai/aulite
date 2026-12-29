@@ -63,6 +63,7 @@ Returns system status.
     "manifestDigest": "6e0808fee3cc3200…",
     "reviewedAt": "2026-03-22"
   },
+  "subscriberCertificate": "none",
   "auditEntries": 1247,
   "auth": true,
   "rateLimit": 60
@@ -87,8 +88,10 @@ Verifies the integrity of the hash-chained audit trail.
 Returns compliance statistics for the dashboard.
 
 **Query parameters:**
-- `from` — start date (ISO format, default: 30 days ago)
-- `to` — end date (ISO format, default: today)
+- `from` — start date, `YYYY-MM-DD`, optionally with a time (`2027-01-31T12:00:00Z`); default: 30 days ago
+- `to` — end date, same form; default: today
+
+A value in any other form is ignored and the default is used.
 
 **Response:** JSON with `overview`, `topCategories`, `topArticles`, `timeSeries`, `providers`, `incidents`.
 

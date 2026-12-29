@@ -126,6 +126,8 @@ export function printBanner(opts: {
   domains: string[];
   rulesLoaded: number;
   content: string;
+  /** Whose evidence this deployment records; absent when no certificate is installed. */
+  subscriber?: string;
   auth: boolean;
   rateLimit?: number;
   dashboard: boolean;
@@ -146,6 +148,10 @@ export function printBanner(opts: {
     `  ${ICONS.arrow}  ${c.bold}Content:${c.reset}  ${opts.content}`,
     `  ${ICONS.arrow}  ${c.bold}Auth:${c.reset}     ${opts.auth ? `${c.green}enabled${c.reset}` : `${c.dim}disabled${c.reset}`}`,
   ];
+
+  if (opts.subscriber) {
+    lines.splice(lines.length - 1, 0, `  ${ICONS.arrow}  ${c.bold}Evidence:${c.reset} ${opts.subscriber}`);
+  }
 
   if (opts.rateLimit) {
     lines.push(`  ${ICONS.arrow}  ${c.bold}Rate:${c.reset}     ${opts.rateLimit} req/min`);

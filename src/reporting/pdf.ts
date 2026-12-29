@@ -17,6 +17,9 @@ export function createDoc(): PDFKit.PDFDocument {
   return new PDFDocument({
     size: "A4",
     margins: { top: 50, bottom: 50, left: LEFT, right: 50 },
+    // Pages are kept until the end, so that footer() can go back to each one
+    // once the number of pages is known.
+    bufferPages: true,
     info: {
       Title: "Aulite Compliance Report",
       Author: "Aulite — EU AI Act Compliance Proxy",
@@ -124,10 +127,15 @@ export function footer(doc: PDFKit.PDFDocument, text: string): void {
   const range = doc.bufferedPageRange();
   for (let i = range.start; i < range.start + range.count; i++) {
     doc.switchToPage(i);
+    // The footer sits inside the bottom margin, where PDFKit would start a new
+    // page for any text. The margin is lifted while the footer is written.
+    const bottomMargin = doc.page.margins.bottom;
+    doc.page.margins.bottom = 0;
     doc
       .fontSize(8)
       .fillColor(COLORS.muted)
       .text(text, LEFT, 780, { align: "center", width: WIDTH });
-    doc.text(`Page ${i + 1} of ${range.count}`, LEFT, 790, { align: "center", width: WIDTH });
+    doc.text(`Page ${i - range.start + 1} of ${range.count}`, LEFT, 790, { align: "center", width: WIDTH });
+    doc.page.margins.bottom = bottomMargin;
   }
 }

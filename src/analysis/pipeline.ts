@@ -3,7 +3,7 @@ import type { CheckResult, RiskResult } from "./types.js";
 import { scoreToLevel } from "./types.js";
 import { checkPii } from "./checks/pii.js";
 import { checkKeywords } from "./checks/keywords.js";
-import { checkLlmJudge, JUDGE_UNUSABLE_CHECK } from "./checks/llm-judge.js";
+import { checkLlmJudge, JUDGE_UNUSABLE_CHECK, JUDGE_UNAVAILABLE_CHECK } from "./checks/llm-judge.js";
 import { loadRulePacks } from "../rules/loader.js";
 import { logger } from "../utils/logger.js";
 
@@ -37,13 +37,11 @@ export async function runPipeline(
         anthropicConfig.baseUrl,
       );
 
-      if (judgeResult?.check === JUDGE_UNUSABLE_CHECK) {
-        // The judge answered, but not with a verdict. The judged text can cause
-        // that, so the outcome is recorded and raised to the warn threshold
-        // rather than counted as clean.
-        const warn = config.analysis.thresholds.warn;
-        const riskScore = Number.isFinite(warn) && warn > 0 ? warn : 0;
-        allChecks.push({ ...judgeResult, riskScore, riskLevel: scoreToLevel(riskScore) });
+      const noVerdict =
+        judgeResult?.check === JUDGE_UNUSABLE_CHECK || judgeResult?.check === JUDGE_UNAVAILABLE_CHECK;
+
+      if (judgeResult && noVerdict) {
+        allChecks.push(withFailureScore(judgeResult, config));
       } else if (judgeResult) {
         allChecks.push(judgeResult);
       }
@@ -74,6 +72,36 @@ export async function runPipeline(
     checks,
     action,
     timestamp: new Date().toISOString(),
+  };
+}
+
+/**
+ * Score a judge result that carries no verdict.
+ *
+ * An unreadable verdict is raised to the warn threshold: the judged text can
+ * cause it, so it is never counted as clean. An unreachable judge is recorded
+ * with no score. With `failClosed`, both are scored at the block threshold.
+ */
+function withFailureScore(result: CheckResult, config: AuliteConfig): CheckResult {
+  const { warn, block } = config.analysis.thresholds;
+  const failClosed = config.analysis.llmJudge.failClosed === true;
+  const unusable = result.check === JUDGE_UNUSABLE_CHECK;
+
+  const floor = failClosed ? block : unusable ? warn : 0;
+  const riskScore = Number.isFinite(floor) && floor > 0 ? floor : 0;
+
+  let consequence = "The request keeps the score of the other checks.";
+  if (riskScore > 0) {
+    consequence = failClosed
+      ? "Scored for blocking: the judge is configured to fail closed."
+      : "Flagged for review instead of being treated as clean.";
+  }
+
+  return {
+    ...result,
+    riskScore,
+    riskLevel: scoreToLevel(riskScore),
+    details: `${result.details} ${consequence}`,
   };
 }
 

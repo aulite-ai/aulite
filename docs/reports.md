@@ -14,7 +14,12 @@ Evidence of continuous automated monitoring and record-keeping. Contents:
 4. EU AI Act article violations — grouped by specific law article
 5. Activity timeline — requests and risk scores over time
 6. Provider and model usage breakdown
-7. Audit trail integrity — hash chain verification status
+7. Audit trail integrity — the hash chain is verified when the report is generated, and the result is printed
+8. External transparency-log anchoring — anchors of the chain head published to Sigstore Rekor, if enabled
+9. Rule content provenance — which content pack, in which version and with which digest, evaluated the traffic
+10. Evidence holder — the [subscriber certificate](subscriber-certificate.md) the entries were recorded under, checked again for the report
+
+A report that names a subscriber ends with an appendix: the certificate, a statement signed by the deployment, and both signatures, for checking the report without access to the deployment.
 
 Use case: show to auditors or regulators as evidence of Art. 12 compliance.
 

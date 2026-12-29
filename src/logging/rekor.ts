@@ -139,6 +139,17 @@ export function extractHashFromBody(bodyB64: string): string | null {
   }
 }
 
+/** The public key (PEM) a hashedrekord entry was made with, or null. */
+export function extractPublicKeyFromBody(bodyB64: string): string | null {
+  try {
+    const decoded = JSON.parse(Buffer.from(bodyB64, "base64").toString("utf-8"));
+    const content = decoded?.spec?.signature?.publicKey?.content;
+    return typeof content === "string" ? Buffer.from(content, "base64").toString("utf-8") : null;
+  } catch {
+    return null;
+  }
+}
+
 function sha256(...parts: Buffer[]): Buffer {
   const h = createHash("sha256");
   for (const p of parts) h.update(p);

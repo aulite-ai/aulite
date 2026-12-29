@@ -4,6 +4,33 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 
 ## Unreleased
 
+## 0.6.0 "Brief" — 2026-12-29
+
+### Added
+- **Subscriber certificate.** A certificate issued and signed by Aulite ties an organisation to the signing key of one deployment. Every audit entry records it under the entry hash, and the Art. 12 audit report carries a statement signed by the deployment: a reader can check, without access to the deployment, that the report comes from the deployment Aulite certified for that organisation. A certificate copied elsewhere is not accepted. It unlocks nothing: without one, every feature works the same. See [docs/subscriber-certificate.md](docs/subscriber-certificate.md).
+- `aulite certificate show | request | issue`, the `subscriber.certificate` setting and `AULITE_CERTIFICATE`.
+- **The Art. 12 audit report verifies the audit chain when it is generated**, compares it with every anchor made of it, and prints both results. Before, the report described the chain without checking it and did not show a chain that no longer matched its anchors. A report names a subscriber only when both checks pass, and states how far anchors made with the deployment's own key and proven in the transparency log cover the chain.
+- `GET /health` returns `subscriberCertificate` (the status only).
+- `AULITE_DATA_DIR`: one directory for the audit database and the deployment's signing key. The container image sets it to `/app/data` and has the `aulite` command on its path (`docker exec aulite aulite verify`).
+- `analysis.llmJudge.failClosed`: when on, a triggered judge that gives no verdict (unreachable, timed out, or an unreadable reply) is scored at the `block` threshold. Off by default.
+
+### Security
+- The `from` and `to` parameters of `/api/stats` and `/api/reports/*` accept a date, optionally with a time; anything else is ignored and the default period is used. They were copied into the download file name as given.
+- **Anchor verification no longer skips or trusts what it should not.** `aulite verify` and the reports now check signed checkpoints that never reached the transparency log (a record could be hidden from the check by marking it as failed), and reject a log entry made with another key than the anchor it is stored with.
+- **The entry hash now covers `domains`, `client_id`, `metadata` and the subscriber record.** The first three columns of an audit entry could be edited without breaking the chain. New entries store the format of their hash in a `hash_version` column, and the version is part of the hash, so an entry cannot be moved back to the older format. Entries written by earlier versions keep their hash and still verify; those columns of theirs stay uncovered.
+- **The LLM judge has a time limit of 15 s.** The request to the judge had none, and the proxy waits for the judge before forwarding, so a hanging judge held the request open.
+- Text sent to the judge is cut without splitting a character in two, and an error the judged text can cause at the judge API (HTTP 400, 413, 422) counts as an unreadable verdict, not as an outage.
+
+### Changed
+- A judge that gives no answer (unreachable, an error reply, a timeout) is recorded in the audit entry as an `llm-judge-unavailable` check with score 0. Before, it left a line in the server log only.
+- Startup warns when the LLM judge is enabled without an Anthropic provider.
+- `GET /verify` and `aulite verify` report an entry in a hash format they do not know as broken. This is what an older engine will report for a log written by a newer one.
+
+### Fixed
+- **The Docker image kept the audit log outside its volume.** It wrote the database to `/app/aulite-audit.db`, while every instruction mounts a volume at `/app/data`: replacing the container, as an upgrade does, deleted the audit log. The image now keeps the database and the deployment's signing key in `/app/data` and declares it a volume. **Before replacing a container made from an older image, copy the log out of it:** see [Upgrading](docs/self-hosting.md#upgrading).
+- The server reads `AULITE_DATABASE`. Before, only `aulite verify` and `aulite anchor` did, and could check another database than the one the server wrote.
+- **Report footers.** The footer and page number were printed on the last page only, the number read "Page 2 of 1", and every audit, FRIA and monitoring report ended with an extra blank page. Each page now carries the footer and its number.
+
 ## 0.5.2 "Annals" — 2026-12-29
 
 ### Security

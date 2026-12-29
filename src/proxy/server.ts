@@ -10,6 +10,10 @@ import type { AuditLog } from "../logging/audit-log.js";
 import { forwardRequest } from "./forwarder.js";
 import { forwardStreamingRequest } from "./stream.js";
 import { runPipeline } from "../analysis/pipeline.js";
+import {
+  readCertificate, certificateAt, subscriberStamp, deploymentKeyOf, signReportStatement, type CheckOptions,
+} from "../attestation/certificate.js";
+import { loadSigningKey, DEFAULT_KEY_PATH } from "../logging/anchor.js";
 import { scoreToLevel } from "../analysis/types.js";
 import { loadRulePacks, resolveRulesDir } from "../rules/loader.js";
 import { getContentPack, contentPackStamp } from "../rules/content-pack.js";
@@ -37,17 +41,39 @@ function bufferPdf(pdf: PDFKit.PDFDocument): Promise<Buffer> {
   });
 }
 
+/** A date, optionally with a time, as accepted in the `from` and `to` query parameters. */
+const DATE_PARAM = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?Z?)?$/;
+
 function resolveAction(pre: string, post: string): string {
   if (post === "block") return "block";
   if (pre === "warn" || post === "warn") return "warn";
   return "pass";
 }
 
-export function createServer(config: AuliteConfig, auditLog: AuditLog, version = "0.0.0"): Hono {
+export function createServer(
+  config: AuliteConfig,
+  auditLog: AuditLog,
+  version = "0.0.0",
+  certificateOptions: CheckOptions = {},
+): Hono {
   const app = new Hono();
   const domains = config.analysis.domains;
   const contentPack = getContentPack(resolveRulesDir(config.analysis.rulesDir));
   auditLog.setContentPack(contentPackStamp(contentPack));
+
+  // Whose evidence this is. A certificate only counts together with the
+  // deployment's own signing key, which it names. Read once; judged again at
+  // every entry, because a certificate can expire while the server runs.
+  const signingKey = config.subscriber?.certificate ? loadSigningKey(config.anchor?.keyPath ?? DEFAULT_KEY_PATH) : null;
+  const attestation: CheckOptions = {
+    ...certificateOptions,
+    deploymentKey: signingKey ? deploymentKeyOf(signingKey.publicKey) : null,
+  };
+  const certificate = readCertificate(config.subscriber?.certificate, attestation);
+  if (certificate.digest && certificate.file && (certificate.status === "verified" || certificate.status === "expired")) {
+    auditLog.rememberCertificate(certificate.digest, certificate.file);
+  }
+  auditLog.setSubscriber((at) => subscriberStamp(certificateAt(certificate, at)));
 
   function appendAuditError(requestBody: string) {
     auditLog.append({
@@ -134,6 +160,8 @@ export function createServer(config: AuliteConfig, auditLog: AuditLog, version =
         manifestDigest: contentPack.manifestDigest,
         reviewedAt: contentPack.reviewedAt,
       },
+      // The status only: this endpoint needs no key, and the name of the organisation is not public.
+      subscriberCertificate: certificateAt(certificate, new Date()).status,
       auditEntries: stats.total,
       auth: !!config.auth?.apiKeys?.length,
       rateLimit: config.rateLimit?.requestsPerMinute ?? null,
@@ -251,9 +279,12 @@ export function createServer(config: AuliteConfig, auditLog: AuditLog, version =
   function parseDateRange(c: { req: { query: (key: string) => string | undefined } }): DateRange {
     const now = new Date();
     const thirtyDaysAgo = new Date(now.getTime() - 30 * 86400000);
+    // The period ends up in file names, in report text and in a signed
+    // statement: anything that is not a date is ignored.
+    const date = (value: string | undefined) => (value && DATE_PARAM.test(value) ? value : undefined);
     return {
-      from: c.req.query("from") ?? thirtyDaysAgo.toISOString().split("T")[0],
-      to: c.req.query("to") ?? now.toISOString().split("T")[0] + "T23:59:59",
+      from: date(c.req.query("from")) ?? thirtyDaysAgo.toISOString().split("T")[0],
+      to: date(c.req.query("to")) ?? now.toISOString().split("T")[0] + "T23:59:59",
     };
   }
 
@@ -272,7 +303,10 @@ export function createServer(config: AuliteConfig, auditLog: AuditLog, version =
 
     switch (type) {
       case "audit":
-        pdf = generateAuditReport(db, range);
+        pdf = generateAuditReport(db, range, {
+          ...attestation,
+          signStatement: signingKey ? (statement) => signReportStatement(statement, signingKey.privateKey) : undefined,
+        });
         filename = `aulite-audit-report-${range.from}.pdf`;
         break;
       case "fria":

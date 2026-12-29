@@ -202,7 +202,7 @@ describe("Anchorer", () => {
     const rec = await anchorer.anchorNow();
     expect(rec!.status).toBe("failed");
     expect(verifyArtifactSignature(rec!.artifact, rec!.signature, rec!.publicKey)).toBe(true);
-    expect(verifyAnchorsAgainstChain(db).anchorsChecked).toBe(0);
+    expect(verifyAnchorsAgainstChain(db)).toMatchObject({ valid: true, anchorsChecked: 0, checkpointsChecked: 1 });
   });
 
   it("confirms an anchor against the public Rekor log", async () => {

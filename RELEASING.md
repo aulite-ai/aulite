@@ -19,8 +19,8 @@ Codenames are instruments of record and proof — the things people have used to
 | Line | Codename | What it is |
 |------|----------|------------|
 | 0.5 | **Annals** | A record of events kept year by year |
-| next | **Brief** | A written statement of the facts and arguments of a case |
-| | **Charter** | A written grant of rights by an authority |
+| 0.6 | **Brief** | A written statement of the facts and arguments of a case |
+| next | **Charter** | A written grant of rights by an authority |
 | | **Docket** | The official list of proceedings before a court |
 | | **Exhibit** | A document or object produced as evidence |
 | | **Folio** | A numbered leaf of a ledger or manuscript |
@@ -42,3 +42,4 @@ The codename lives in the `codename` field of `package.json`. It appears in the 
 5. Merge into `main`.
 6. Tag the commit on `main`: `git tag -a vX.Y.Z -m 'Aulite X.Y.Z "Codename"'`.
 7. `git push origin main vX.Y.Z`.
+8. Publish the release page from the changelog section: `gh release create vX.Y.Z --verify-tag --title 'vX.Y.Z "Codename"' --notes-file <section>`. Links to files in the notes must be absolute.

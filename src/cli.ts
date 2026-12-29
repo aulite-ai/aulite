@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import "dotenv/config";
+import { flagValue, positional } from "./utils/args.js";
 
 const command = process.argv[2];
 
@@ -21,6 +22,9 @@ switch (command) {
     break;
   case "content":
     await runContent();
+    break;
+  case "certificate":
+    await runCertificate();
     break;
   case "--version":
   case "-v":
@@ -53,6 +57,7 @@ function printUsage(): void {
     aulite verify     Verify the audit hash-chain + anchors (--online to check Rekor)
     aulite anchor     Anchor the current chain head to the Rekor transparency log
     aulite content    Check the installed rule content against its signed manifest
+    aulite certificate  Show the subscriber certificate this deployment records evidence under
     aulite version    Print the version and release codename
     aulite help       Show this help message
 
@@ -60,6 +65,7 @@ function printUsage(): void {
     AULITE_DOMAINS         Comma-separated domains (e.g. "hr,finance")
     AULITE_PORT            Server port (default: 3000)
     AULITE_RULES_DIR       Custom rules directory path
+    AULITE_CERTIFICATE     Path to the subscriber certificate file
     AULITE_ANCHOR_ENABLED  Enable periodic Rekor anchoring ("true"/"false")
     AULITE_REKOR_URL       Rekor base URL (default: https://rekor.sigstore.dev)
 
@@ -194,6 +200,7 @@ logging:
 async function cliConfig(): Promise<{
   database: string;
   anchor: { enabled: boolean; intervalMinutes: number; rekorUrl: string; keyPath: string };
+  certificate: string | undefined;
 }> {
   const { existsSync, readFileSync } = await import("node:fs");
   const { parse } = await import("yaml");
@@ -207,12 +214,15 @@ async function cliConfig(): Promise<{
     }
   }
 
-  const anchor = { ...DEFAULT_CONFIG.anchor!, ...(raw.anchor ?? {}) };
+  const { defaultStatePaths } = await import("./config/config.js");
+  const state = defaultStatePaths();
+  const anchor = { ...DEFAULT_CONFIG.anchor!, keyPath: state.keyPath, ...(raw.anchor ?? {}) };
   if (process.env.AULITE_REKOR_URL) anchor.rekorUrl = process.env.AULITE_REKOR_URL;
   if (process.env.AULITE_SIGNING_KEY_PATH) anchor.keyPath = process.env.AULITE_SIGNING_KEY_PATH;
-  const database = process.env.AULITE_DATABASE ?? raw.logging?.database ?? DEFAULT_CONFIG.logging.database;
+  const database = process.env.AULITE_DATABASE ?? raw.logging?.database ?? state.database;
+  const certificate: string | undefined = process.env.AULITE_CERTIFICATE ?? raw.subscriber?.certificate;
 
-  return { database, anchor };
+  return { database, anchor, certificate };
 }
 
 async function runVerify(): Promise<void> {
@@ -237,7 +247,8 @@ async function runVerify(): Promise<void> {
 
   console.log(`\n  Aulite audit verification\n  ${"─".repeat(52)}`);
   console.log(`  Hash chain:  ${chain.valid ? "VALID" : `BROKEN at sequence ${chain.brokenAt}`} (${chain.entriesChecked} entries)`);
-  console.log(`  Anchors:     ${anchors.valid ? "VALID" : "FAILED"} (${anchors.anchorsChecked} checked)`);
+  const unpublished = anchors.checkpointsChecked > 0 ? `, ${anchors.checkpointsChecked} unpublished checkpoints` : "";
+  console.log(`  Anchors:     ${anchors.valid ? "VALID" : "FAILED"} (${anchors.anchorsChecked} checked${unpublished})`);
   if (anchors.inclusionChecked > 0) {
     const incOk = anchors.inclusionValid === anchors.inclusionChecked;
     console.log(`  Inclusion:   ${incOk ? "VALID" : "FAILED"} (${anchors.inclusionValid}/${anchors.inclusionChecked} Rekor proofs verified offline)`);
@@ -284,11 +295,6 @@ async function runAnchor(): Promise<void> {
   }
 
   db.close();
-}
-
-function flagValue(args: string[], name: string): string | undefined {
-  const i = args.indexOf(`--${name}`);
-  return i !== -1 ? args[i + 1] : undefined;
 }
 
 async function runContent(): Promise<void> {
@@ -361,7 +367,7 @@ async function runContent(): Promise<void> {
   }
 
   if (sub === "keygen") {
-    const out = args.find((a) => !a.startsWith("--"));
+    const out = positional(args);
     if (!out) {
       console.error("\n  Usage: aulite content keygen <private key file>\n");
       process.exit(1);
@@ -387,6 +393,154 @@ ${publicKeyPem}`);
   }
 
   console.error(`\n  Unknown content command: ${sub}\n  Use: aulite content [verify|sign|keygen]\n`);
+  process.exit(1);
+}
+
+async function runCertificate(): Promise<void> {
+  const { existsSync, readFileSync, writeFileSync } = await import("node:fs");
+  const { resolve } = await import("node:path");
+  const {
+    readCertificate, issueCertificate, checkCertificate, deploymentKeyOf, deploymentKeyFingerprint,
+  } = await import("./attestation/certificate.js");
+  const { loadSigningKey, loadOrCreateSigningKey, DEFAULT_KEY_PATH } = await import("./logging/anchor.js");
+
+  const sub = process.argv[3] && !process.argv[3].startsWith("--") ? process.argv[3] : "show";
+  const args = process.argv.slice(sub === process.argv[3] ? 4 : 3);
+
+  /** Settings from the config file, when there is a usable one. */
+  const fromConfig = async (): Promise<{ certificate?: string; keyPath?: string }> => {
+    try {
+      const { loadConfig } = await import("./config/config.js");
+      const config = loadConfig();
+      return { certificate: config.subscriber?.certificate, keyPath: config.anchor?.keyPath };
+    } catch {
+      // The full configuration needs a provider key. These commands do not:
+      // they must find the same key file the server uses without one.
+      const { anchor, certificate } = await cliConfig();
+      return { certificate, keyPath: anchor.keyPath };
+    }
+  };
+
+  const describe = (info: ReturnType<typeof readCertificate>): string => {
+    const label: Record<string, string> = {
+      verified: "VERIFIED — signed by Aulite, issued for this deployment's key, within its validity period",
+      expired: "EXPIRED — signed by Aulite for this deployment's key; validity period over",
+      "not-yet-valid": "NOT ACCEPTED — the validity period has not started",
+      unbound: "NOT ACCEPTED — signed by Aulite, but not for this deployment's key",
+      untrusted: "NOT ACCEPTED — not signed by a trusted Aulite key",
+      invalid: "NOT ACCEPTED — not a readable certificate",
+      none: "NONE — no certificate installed",
+    };
+    const c = info.certificate;
+    const lines = c
+      ? [
+          `  Subscriber:   ${c.subscriber}${c.subscriberId ? ` (${c.subscriberId})` : ""}`,
+          `  Certificate:  ${c.serial}, plan ${c.plan}`,
+          `  Valid:        ${c.issuedAt} to ${c.validUntil}`,
+          `  Issued for:   deployment key sha256:${deploymentKeyFingerprint(c.deploymentKey)}`,
+          `  SHA-256:      ${info.digest}`,
+        ]
+      : [];
+    lines.push(`  Status:       ${label[info.status]}`);
+    if ((info.status === "invalid" || info.status === "unbound") && info.problem) lines.push(`                ${info.problem}`);
+    return lines.join("\n");
+  };
+
+  if (sub === "request") {
+    // The subscriber's side of issuing: the public half of this deployment's signing key.
+    const keyPath = flagValue(args, "key") ?? process.env.AULITE_SIGNING_KEY_PATH ?? (await fromConfig()).keyPath ?? DEFAULT_KEY_PATH;
+    const existed = existsSync(keyPath);
+    // What this command prints is copied and sent on: no log lines in between.
+    const { setLogLevel } = await import("./utils/logger.js");
+    setLogLevel("warn");
+    const key = loadOrCreateSigningKey(keyPath);
+    const deploymentKey = deploymentKeyOf(key.publicKey);
+    console.log(`
+  Deployment signing key: ${resolve(keyPath)}${existed ? "" : " (created now)"}
+  Keep this file on the deployment and back it up. It is the private half; never send it to anyone.
+
+  Send this public key to Aulite to have a certificate issued for this deployment:
+
+  ${deploymentKey}
+
+  Fingerprint: sha256:${deploymentKeyFingerprint(deploymentKey)}
+`);
+    return;
+  }
+
+  if (sub === "show") {
+    const config = await fromConfig();
+    const path = positional(args) ?? process.env.AULITE_CERTIFICATE ?? config.certificate;
+    const keyPath = flagValue(args, "key") ?? process.env.AULITE_SIGNING_KEY_PATH ?? config.keyPath ?? DEFAULT_KEY_PATH;
+    const key = loadSigningKey(keyPath);
+
+    const info = readCertificate(path, { deploymentKey: key ? deploymentKeyOf(key.publicKey) : null });
+    console.log(`
+  Certificate file: ${path ? resolve(path) : "—"}
+  Deployment key:   ${key ? `${resolve(keyPath)} (sha256:${deploymentKeyFingerprint(deploymentKeyOf(key.publicKey))})` : `none at ${resolve(keyPath)}`}
+${describe(info)}
+`);
+    if (info.status === "none") {
+      console.log("  Evidence is recorded without a subscriber certificate. Every feature works the same.\n");
+    }
+    if (info.status !== "none" && info.status !== "verified" && info.status !== "expired") process.exit(1);
+    return;
+  }
+
+  if (sub === "issue") {
+    const subscriber = flagValue(args, "subscriber");
+    const serial = flagValue(args, "serial");
+    const plan = flagValue(args, "plan");
+    const validUntil = flagValue(args, "valid-until");
+    const deploymentKey = flagValue(args, "deployment-key");
+    const out = flagValue(args, "out");
+    const keyPath = flagValue(args, "key") ?? process.env.AULITE_CONTENT_SIGNING_KEY;
+    if (!subscriber || !serial || !plan || !validUntil || !deploymentKey || !out || !keyPath) {
+      console.error(
+        "\n  Usage: aulite certificate issue --subscriber <legal name> --serial <number> --plan <plan>\n" +
+          "                                  --valid-until <YYYY-MM-DD> --deployment-key <public key>\n" +
+          "                                  --out <file> --key <publisher private key file>\n" +
+          "                                  [--id <registration or VAT number>] [--issued <YYYY-MM-DD>]\n\n" +
+          "  --deployment-key is what the subscriber's `aulite certificate request` prints.\n" +
+          "  The publisher key path can also come from AULITE_CONTENT_SIGNING_KEY.\n",
+      );
+      process.exit(1);
+    }
+    if (!existsSync(keyPath)) {
+      console.error(`\n  Signing key not found: ${keyPath}\n`);
+      process.exit(1);
+    }
+    const target = resolve(out);
+    if (existsSync(target)) {
+      console.error(`\n  ${target} already exists; refusing to overwrite a certificate.\n`);
+      process.exit(1);
+    }
+
+    let file;
+    try {
+      file = issueCertificate(
+        {
+          serial,
+          subscriber,
+          subscriberId: flagValue(args, "id") ?? null,
+          plan,
+          issuedAt: flagValue(args, "issued") ?? new Date().toISOString().slice(0, 10),
+          validUntil,
+          deploymentKey,
+        },
+        readFileSync(keyPath, "utf-8"),
+      );
+    } catch (err) {
+      console.error(`\n  ${err instanceof Error ? err.message : String(err)}\n`);
+      process.exit(1);
+    }
+    writeFileSync(target, `${JSON.stringify(file, null, 2)}\n`, { flag: "wx" });
+    // Judged as the deployment it was issued for will judge it.
+    console.log(`\n  Certificate written to ${target}\n${describe(checkCertificate(file, { deploymentKey }))}\n`);
+    return;
+  }
+
+  console.error(`\n  Unknown certificate command: ${sub}\n  Use: aulite certificate [show|request|issue]\n`);
   process.exit(1);
 }
 

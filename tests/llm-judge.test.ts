@@ -2,7 +2,9 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkLlmJudge, JUDGE_UNUSABLE_CHECK } from "../src/analysis/checks/llm-judge.js";
+import {
+  checkLlmJudge, judgedText, JUDGE_UNUSABLE_CHECK, JUDGE_UNAVAILABLE_CHECK, JUDGE_TIMEOUT_MS,
+} from "../src/analysis/checks/llm-judge.js";
 import { runPipeline } from "../src/analysis/pipeline.js";
 import { loadRulePacks, clearRuleCache } from "../src/rules/loader.js";
 import { initDatabase } from "../src/logging/schema.js";
@@ -97,15 +99,82 @@ describe("LLM judge output validation", () => {
     expect(await judge()).toMatchObject({ check: "llm-judge", riskScore: 6 });
   });
 
-  it("returns nothing when the judge cannot be reached", async () => {
-    judgeApiReturns('{"type":"error"}', 529);
-    expect(await judge()).toBeNull();
+  it("reports a judge that gave no answer as unavailable, with no score", async () => {
+    const noAnswer = { check: JUDGE_UNAVAILABLE_CHECK, riskScore: 0, riskLevel: "none" };
+
+    judgeApiReturns('{"type":"error","error":{"message":"SECRET-UPSTREAM-TEXT"}}', 529);
+    const overloaded = await judge();
+    expect(overloaded).toMatchObject(noAnswer);
+    expect(overloaded?.details).toContain("HTTP 529");
+    expect(JSON.stringify(overloaded)).not.toContain("SECRET-UPSTREAM-TEXT");
 
     judgeApiReturns("<html>gateway error</html>");
-    expect(await judge()).toBeNull();
+    expect(await judge()).toMatchObject(noAnswer);
 
-    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("connect ECONNREFUSED"); }));
-    expect(await judge()).toBeNull();
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("connect ECONNREFUSED 10.0.0.7:443"); }));
+    const unreachable = await judge();
+    expect(unreachable).toMatchObject(noAnswer);
+    expect(unreachable?.details).not.toContain("10.0.0.7");
+  });
+
+  it.each([400, 413, 422])("counts HTTP %d, which the judged text can cause, as an unusable verdict", async (status) => {
+    judgeApiReturns('{"type":"error","error":{"type":"invalid_request_error"}}', status);
+    const result = await judge();
+    expect(result).toMatchObject({ check: JUDGE_UNUSABLE_CHECK });
+    expect(result?.details).toContain(`HTTP ${status}`);
+  });
+
+  it.each([401, 403, 404, 429, 500, 503, 529])("counts HTTP %d as an outage", async (status) => {
+    judgeApiReturns('{"type":"error"}', status);
+    expect(await judge()).toMatchObject({ check: JUDGE_UNAVAILABLE_CHECK });
+  });
+
+  it("never sends half a surrogate pair to the judge", async () => {
+    const emoji = "\u{1F600}"; // two UTF-16 code units
+    const isWellFormed = (t: string) => !/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(t);
+
+    // The cut falls in the middle of the emoji.
+    const split = judgedText("a".repeat(3999) + emoji + "tail");
+    expect(split).toHaveLength(4000);
+    expect(isWellFormed(split)).toBe(true);
+    expect(split.endsWith("\ufffd")).toBe(true);
+
+    // The emoji fits: it is kept as it is.
+    expect(judgedText("a".repeat(3998) + emoji + "tail")).toBe("a".repeat(3998) + emoji);
+
+    // Lone surrogates that were already in the text.
+    expect(judgedText("x\ud83dy\ude00z")).toBe("x\ufffdy\ufffdz");
+    expect(judgedText(`ok ${emoji} ok`)).toBe(`ok ${emoji} ok`);
+
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      new Response(JSON.stringify({ content: [{ type: "text", text: '{"score": 0}' }] })));
+    vi.stubGlobal("fetch", fetchMock);
+    await checkLlmJudge("a".repeat(3999) + emoji, "key", "model", "system prompt", "http://judge.invalid");
+    const sent = JSON.parse(String(fetchMock.mock.calls[0][1]?.body)) as { messages: { content: string }[] };
+    expect(isWellFormed(sent.messages[0].content)).toBe(true);
+  });
+
+  it("gives the judge a time limit and reports a timeout as unavailable", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => {
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await judge();
+    expect(result).toMatchObject({ check: JUDGE_UNAVAILABLE_CHECK, riskScore: 0 });
+    expect(result?.details).toContain(`no answer within ${JUDGE_TIMEOUT_MS / 1000} s`);
+    expect(fetchMock.mock.calls[0][1]?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("stops waiting for a judge that never answers", async () => {
+    // A judge that accepts the request and then stays silent until the caller gives up.
+    vi.stubGlobal("fetch", vi.fn((_url: string, init?: RequestInit) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+    })));
+
+    const result = await checkLlmJudge("some interaction", "key", "model", "system prompt", "http://judge.invalid", 30);
+    expect(result).toMatchObject({ check: JUDGE_UNAVAILABLE_CHECK, riskScore: 0 });
+    expect(result?.details).toContain("no answer within 0.03 s");
   });
 
   it("tolerates malformed reasoning and articles without producing a bad check", async () => {
@@ -191,11 +260,67 @@ describe("Pipeline with a misbehaving judge", () => {
     expect(result.checks[0]).toMatchObject({ check: JUDGE_UNUSABLE_CHECK, riskScore: 4, riskLevel: "medium" });
   });
 
-  it("leaves no judge check when the judge cannot be reached", async () => {
+  it("records an unreachable judge without changing the outcome", async () => {
     clearRuleCache();
     judgeApiReturns('{"type":"error"}', 529);
+
+    const quiet = await runPipeline(quietRequest, null, enforcingConfig(1));
+    expect(quiet).toMatchObject({ action: "pass", overallScore: 0, overallLevel: "none" });
+    expect(quiet.checks).toHaveLength(1);
+    expect(quiet.checks[0]).toMatchObject({ check: JUDGE_UNAVAILABLE_CHECK, riskScore: 0 });
+
+    const flagged = await runPipeline(request, null, enforcingConfig());
+    expect(flagged.action).toBe("block");
+    expect(flagged.checks.some((c) => c.check === JUDGE_UNAVAILABLE_CHECK)).toBe(true);
+  });
+
+  it("warns when the judged text makes the judge API reject the request", async () => {
+    clearRuleCache();
+    judgeApiReturns('{"type":"error","error":{"type":"invalid_request_error"}}', 400);
     const result = await runPipeline(quietRequest, null, enforcingConfig(1));
-    expect(result).toMatchObject({ action: "pass", overallScore: 0, checks: [] });
+    expect(result.action).toBe("warn");
+    expect(result.checks[0]).toMatchObject({ check: JUDGE_UNUSABLE_CHECK, riskScore: 4 });
+  });
+
+  describe("configured to fail closed", () => {
+    function failClosedConfig(mode: "enforcing" | "advisory" = "enforcing"): AuliteConfig {
+      const config = enforcingConfig(1);
+      config.analysis.mode = mode;
+      config.analysis.llmJudge.failClosed = true;
+      return config;
+    }
+
+    it.each([
+      ["an unreachable judge", () => judgeApiReturns('{"type":"error"}', 529), JUDGE_UNAVAILABLE_CHECK],
+      ["an unreadable verdict", () => judgeReplies("I cannot assess this interaction."), JUDGE_UNUSABLE_CHECK],
+    ])("blocks on %s", async (_name, arrange, check) => {
+      clearRuleCache();
+      arrange();
+      const result = await runPipeline(quietRequest, null, failClosedConfig());
+      expect(result.action).toBe("block");
+      expect(result.overallScore).toBe(7);
+      expect(result.checks).toHaveLength(1);
+      expect(result.checks[0]).toMatchObject({ check, riskScore: 7, riskLevel: "high" });
+      expect(result.checks[0].details).toContain("fail closed");
+    });
+
+    it("only warns in advisory mode", async () => {
+      clearRuleCache();
+      judgeApiReturns('{"type":"error"}', 529);
+      const result = await runPipeline(quietRequest, null, failClosedConfig("advisory"));
+      expect(result.action).toBe("warn");
+    });
+
+    it("does not touch a clean verdict or a request the judge was not asked about", async () => {
+      clearRuleCache();
+      judgeReplies('{"score": 0, "reasoning": "nothing found", "articles": []}');
+      expect(await runPipeline(quietRequest, null, failClosedConfig())).toMatchObject({ action: "pass", checks: [] });
+
+      const notSampled = failClosedConfig();
+      notSampled.analysis.llmJudge.sampleRate = 0;
+      judgeApiReturns('{"type":"error"}', 529);
+      expect(await runPipeline(quietRequest, null, notSampled)).toMatchObject({ action: "pass", checks: [] });
+    });
   });
 });
 

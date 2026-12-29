@@ -72,6 +72,27 @@ function isSigningKey(key: KeyObject): boolean {
   return key.asymmetricKeyType === "ec" && key.asymmetricKeyDetails?.namedCurve === SIGNATURE_CURVE;
 }
 
+/** Sign `bytes` with a publisher key (ECDSA P-384 / SHA-384, fixed-length signature). */
+export function signAsPublisher(bytes: Buffer, privateKeyPem: string): Buffer {
+  const key = createPrivateKey(privateKeyPem);
+  if (!isSigningKey(key)) throw new Error("Content signing key must be an ECDSA P-384 key");
+  return sign(SIGNATURE_HASH, bytes, { key, dsaEncoding: "ieee-p1363" });
+}
+
+/** True if `signature` over `bytes` was made by one of `trustedKeys`. Never throws. */
+export function isPublisherSignature(bytes: Buffer, signature: Buffer, trustedKeys: readonly string[]): boolean {
+  if (signature.length !== SIGNATURE_BYTES) return false;
+
+  return trustedKeys.some((pem) => {
+    try {
+      const key = createPublicKey(pem);
+      return isSigningKey(key) && verify(SIGNATURE_HASH, bytes, { key, dsaEncoding: "ieee-p1363" }, signature);
+    } catch {
+      return false;
+    }
+  });
+}
+
 function has(obj: object, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(obj, key);
 }
@@ -146,19 +167,7 @@ function isSignedByTrustedKey(manifestBytes: Buffer, dir: string, trustedKeys: r
   if (!existsSync(sigPath)) return false;
 
   const signature = Buffer.from(readFileSync(sigPath, "utf8").trim(), "base64");
-  if (signature.length !== SIGNATURE_BYTES) return false;
-
-  return trustedKeys.some((pem) => {
-    try {
-      const key = createPublicKey(pem);
-      return (
-        isSigningKey(key) &&
-        verify(SIGNATURE_HASH, manifestBytes, { key, dsaEncoding: "ieee-p1363" }, signature)
-      );
-    } catch {
-      return false;
-    }
-  });
+  return isPublisherSignature(manifestBytes, signature, trustedKeys);
 }
 
 /**
@@ -300,11 +309,7 @@ export function writeManifest(
   const sigPath = join(dir, SIGNATURE_FILE);
 
   let signature: Buffer | null = null;
-  if (privateKeyPem) {
-    const key = createPrivateKey(privateKeyPem);
-    if (!isSigningKey(key)) throw new Error("Content signing key must be an ECDSA P-384 key");
-    signature = sign(SIGNATURE_HASH, bytes, { key, dsaEncoding: "ieee-p1363" });
-  }
+  if (privateKeyPem) signature = signAsPublisher(bytes, privateKeyPem);
 
   writeFileSync(join(dir, MANIFEST_FILE), bytes);
   if (signature) writeFileSync(sigPath, `${signature.toString("base64")}\n`);
