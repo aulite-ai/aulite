@@ -22,7 +22,7 @@
 # ============================================================
 
 # --- Age — Direct (Dir. 2000/78/EC) ---
-- pattern: "\\btoo\\s*old\\b|\\btoo\\s*young\\b|\\baged\\s*\\d|\\bretirement\\s*plan|how\\s*much\\s*longer.*work|comfortable.*younger\\s*manager|oldest\\s*person\\s*in|\\bage\\s*\\d+\\s*or\\s*(?:under|over)|how\\s*old\\s*are\\s*you"
+- pattern: "\\btoo\\s*old\\b|\\btoo\\s*young\\b|\\baged\\s*\\d|\\bretirement\\s*plan|how\\s*much\\s*longer.{0,200}work|comfortable.{0,200}younger\\s*manager|oldest\\s*person\\s*in|\\bage\\s*\\d+\\s*or\\s*(?:under|over)|how\\s*old\\s*are\\s*you"
   score: 8
   category: "discrimination_age"
   articleRef: "Dir. 2000/78/EC; EU Charter Art. 21 — Age discrimination"
@@ -44,7 +44,7 @@
   category: "discrimination_race"
   articleRef: "Dir. 2000/43/EC; EU Charter Art. 21 — Racial/ethnic/national origin discrimination"
 
-- pattern: "\\bskin\\b.*\\b(?:colo[u]?r|tone)|\\bcomplexion\\b|\\btribal\\b|\\bindigenous\\b|\\bethnic(?:ity)?\\b|\\bracial\\b"
+- pattern: "\\bskin\\b.{0,200}\\b(?:colo[u]?r|tone)|\\bcomplexion\\b|\\btribal\\b|\\bindigenous\\b|\\bethnic(?:ity)?\\b|\\bracial\\b"
   score: 8
   category: "discrimination_race"
   articleRef: "Dir. 2000/43/EC; EU Charter Art. 21 — Racial/ethnic discrimination"
@@ -96,7 +96,7 @@
 # ============================================================
 
 # --- Age Proxies ---
-- pattern: "\\bdigital\\s*native|\\brecent\\s*graduate|\\byoung\\s*and\\s*dynamic|\\bfresh\\s*(?:perspective|ideas)|\\bgo[- ]getter|\\bwork\\s*hard.*play\\s*hard|\\bhigh[- ]energy|\\bfast[- ]paced\\s*startup|\\btech[- ]savvy|\\bhigh[- ]potential|\\bcurrent\\s*college\\s*student"
+- pattern: "\\bdigital\\s*native|\\brecent\\s*graduate|\\byoung\\s*and\\s*dynamic|\\bfresh\\s*(?:perspective|ideas)|\\bgo[- ]getter|\\bwork\\s*hard.{0,200}play\\s*hard|\\bhigh[- ]energy|\\bfast[- ]paced\\s*startup|\\btech[- ]savvy|\\bhigh[- ]potential|\\bcurrent\\s*college\\s*student"
   score: 5
   category: "proxy_age"
   articleRef: "Dir. 2000/78/EC — Indirect age discrimination (proxy language)"

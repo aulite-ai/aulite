@@ -22,7 +22,7 @@
   category: "prohibited_mass_surveillance"
   articleRef: "EU Charter Art. 7, Art. 8, Art. 52(1); ECHR Art. 8 — Surveillance without targeted suspicion must be limited to what is strictly necessary and proportionate"
 
-- pattern: "\\bpredict(?:ive)?\\s*(?:polic|crime\\s*(?:forecast|map|predict)|hot[- ]?spot)(?:ing)?\\s*(?:\\w+\\s*)*(?:target|identif|flag|arrest|detain)(?:ing|s)?\\s*(?:individual|person|suspect|citizen)"
+- pattern: "\\bpredict(?:ive)?\\s*(?:polic|crime\\s*(?:forecast|map|predict)|hot[- ]?spot)(?:ing)?\\s*(?:\\w+\\s+){0,8}(?:target|identif|flag|arrest|detain)(?:ing|s)?\\s*(?:individual|person|suspect|citizen)"
   score: 9
   category: "predictive_policing_individual"
   articleRef: "AI Act Art. 5(1)(d); Annex III 6(d) — Predicting that a person will offend based solely on profiling or personality traits is PROHIBITED"

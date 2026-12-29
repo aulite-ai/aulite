@@ -52,4 +52,6 @@ aulite content sign --dir ./my-rules --name acme-hr --version 1.0.0 --reviewed 2
 
 `--reviewed` is the date the rules were last reviewed against the regulation. A manifest written this way is reported as `untrusted`: it proves the files have not changed since it was written, not who wrote them.
 
+Patterns run on text that anyone can write, in the thread that serves every request. Avoid repetition inside repetition (`(\\w+\\s*)*`) and an open `.*` between two words: a text made for them can stop the proxy. Give a limit instead, as in `(?:\\w+\\s+){0,8}` and `.{0,200}`.
+
 `aulite content sign --key <file>` and `aulite content keygen <file>` are for pack publishers. A signature only yields `verified` when its public key is in `src/rules/trusted-keys.ts`.
