@@ -7,7 +7,8 @@ import { loadConfig } from "./config/config.js";
 import { initDatabase } from "./logging/schema.js";
 import { AuditLog } from "./logging/audit-log.js";
 import { createServer } from "./proxy/server.js";
-import { loadRulePacks } from "./rules/loader.js";
+import { loadRulePacks, resolveRulesDir } from "./rules/loader.js";
+import { getContentPack } from "./rules/content-pack.js";
 import { Anchorer, loadOrCreateSigningKey } from "./logging/anchor.js";
 import { printBanner, logger } from "./utils/logger.js";
 
@@ -28,6 +29,10 @@ function main(): void {
   const app = createServer(config, auditLog, version);
 
   const { rules } = loadRulePacks(config.analysis.domains, config.analysis.rulesDir);
+  const contentPack = getContentPack(resolveRulesDir(config.analysis.rulesDir));
+  if (contentPack.status === "modified") {
+    logger.warn("Rule content differs from its manifest", { problems: contentPack.problems.slice(0, 10) });
+  }
 
   if (config.anchor?.enabled) {
     const signingKey = loadOrCreateSigningKey(config.anchor.keyPath);
@@ -54,6 +59,7 @@ function main(): void {
       mode: config.analysis.mode,
       domains: config.analysis.domains,
       rulesLoaded: rules.length,
+      content: `${contentPack.name} ${contentPack.version} (${contentPack.status})`,
       auth: !!config.auth?.apiKeys?.length,
       rateLimit: config.rateLimit?.requestsPerMinute,
       dashboard: hasDashboard,

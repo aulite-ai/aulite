@@ -15,6 +15,8 @@ export interface AuditEntry {
   domains?: string[];
   clientId?: string;
   metadata?: string;
+  /** Rule content that evaluated this entry; defaults to the pack set via setContentPack(). */
+  contentPack?: string;
 }
 
 interface ParsedCheck {
@@ -31,6 +33,7 @@ export class AuditLog {
   private insertCheckStmt: Database.Statement;
   private lastHash: string;
   private lastSequence: number;
+  private contentPack: string | null = null;
 
   constructor(db: Database.Database) {
     this.db = db;
@@ -40,12 +43,12 @@ export class AuditLog {
         id, sequence, timestamp, prev_hash, entry_hash,
         request_body, response_body, provider, model,
         risk_score, risk_level, action_taken, checks_json, domains,
-        client_id, metadata
+        client_id, metadata, content_pack
       ) VALUES (
         @id, @sequence, @timestamp, @prevHash, @entryHash,
         @requestBody, @responseBody, @provider, @model,
         @riskScore, @riskLevel, @actionTaken, @checksJson, @domains,
-        @clientId, @metadata
+        @clientId, @metadata, @contentPack
       )
     `);
 
@@ -62,14 +65,21 @@ export class AuditLog {
     this.lastSequence = last?.sequence ?? 0;
   }
 
+  /** Record this content-pack stamp on every entry appended from now on. */
+  setContentPack(stamp: string | null): void {
+    this.contentPack = stamp;
+  }
+
   append(entry: AuditEntry): string {
     const id = uuidv4();
     const sequence = this.lastSequence + 1;
     const timestamp = new Date().toISOString();
     const prevHash = this.lastHash;
     const domainsJson = JSON.stringify(entry.domains ?? []);
+    const contentPack = entry.contentPack ?? this.contentPack;
 
     const entryHash = hashAuditEntry({
+      ...(contentPack !== null ? { contentPack } : {}),
       id,
       sequence,
       timestamp,
@@ -102,6 +112,7 @@ export class AuditLog {
         domains: domainsJson,
         clientId: entry.clientId ?? null,
         metadata: entry.metadata ?? null,
+        contentPack,
       });
 
       if (entry.checksJson && entry.checksJson !== "[]") {
@@ -140,7 +151,7 @@ export class AuditLog {
       .prepare(
         `SELECT id, sequence, timestamp, prev_hash, entry_hash,
                 request_body, response_body, provider, model,
-                risk_score, risk_level, action_taken, checks_json
+                risk_score, risk_level, action_taken, checks_json, content_pack
          FROM audit_entries ORDER BY sequence ASC`,
       )
       .iterate() as Iterable<Record<string, unknown>>;
@@ -155,7 +166,9 @@ export class AuditLog {
         return { valid: false, brokenAt: row.sequence as number, entriesChecked: count };
       }
 
+      // Entries written before content stamping have no pack and keep their original hash input.
       const computed = hashAuditEntry({
+        ...(row.content_pack !== null ? { contentPack: row.content_pack } : {}),
         id: row.id,
         sequence: row.sequence,
         timestamp: row.timestamp,

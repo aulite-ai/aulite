@@ -168,5 +168,6 @@ npm run build        # production build
 - [Documentation](docs/)
 - [Configuration](docs/configuration.md)
 - [API Reference](docs/api-reference.md)
+- [Content Packs](docs/content-packs.md)
 - [Providers](docs/providers.md)
 - [Self-Hosting](docs/self-hosting.md)

@@ -1,4 +1,5 @@
 import type Database from "better-sqlite3";
+import { parseContentPackStamp } from "../rules/content-pack.js";
 
 export interface DateRange {
   from: string; // ISO date
@@ -160,6 +161,50 @@ export function getIncidents(db: Database.Database, range: DateRange): IncidentR
       AND (action_taken = 'block' OR risk_score >= 7)
     ORDER BY timestamp DESC
   `).all({ from: range.from, to: range.to }) as IncidentRecord[];
+}
+
+export interface ContentPackUsage {
+  /** Pack name, or null for entries written before content stamping existed. */
+  name: string | null;
+  version: string | null;
+  status: string | null;
+  digest: string | null;
+  entries: number;
+  firstSeen: string;
+  lastSeen: string;
+}
+
+/** Rule content recorded on the audit entries of a period, read from the hash-chained log itself. */
+export function getContentPackUsage(db: Database.Database, range: DateRange): ContentPackUsage[] {
+  const rows = db.prepare(`
+    SELECT
+      content_pack as stamp,
+      COUNT(*) as entries,
+      MIN(timestamp) as firstSeen,
+      MAX(timestamp) as lastSeen
+    FROM audit_entries
+    WHERE timestamp >= @from AND timestamp <= @to
+    GROUP BY content_pack
+    ORDER BY firstSeen ASC
+  `).all({ from: range.from, to: range.to }) as Array<{
+    stamp: string | null;
+    entries: number;
+    firstSeen: string;
+    lastSeen: string;
+  }>;
+
+  return rows.map((row) => {
+    const stamp = parseContentPackStamp(row.stamp);
+    return {
+      name: stamp?.name ?? null,
+      version: stamp?.version ?? null,
+      status: stamp?.status ?? null,
+      digest: stamp?.digest ?? null,
+      entries: row.entries,
+      firstSeen: row.firstSeen,
+      lastSeen: row.lastSeen,
+    };
+  });
 }
 
 export function getFullStats(db: Database.Database, range: DateRange) {

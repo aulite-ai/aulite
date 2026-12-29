@@ -11,7 +11,8 @@ import { forwardRequest } from "./forwarder.js";
 import { forwardStreamingRequest } from "./stream.js";
 import { runPipeline } from "../analysis/pipeline.js";
 import { scoreToLevel } from "../analysis/types.js";
-import { loadRulePacks } from "../rules/loader.js";
+import { loadRulePacks, resolveRulesDir } from "../rules/loader.js";
+import { getContentPack, contentPackStamp } from "../rules/content-pack.js";
 import { getFullStats, type DateRange } from "../reporting/stats.js";
 import { generateAuditReport } from "../reporting/audit-report.js";
 import { generateFriaReport } from "../reporting/fria-report.js";
@@ -45,6 +46,8 @@ function resolveAction(pre: string, post: string): string {
 export function createServer(config: AuliteConfig, auditLog: AuditLog, version = "0.0.0"): Hono {
   const app = new Hono();
   const domains = config.analysis.domains;
+  const contentPack = getContentPack(resolveRulesDir(config.analysis.rulesDir));
+  auditLog.setContentPack(contentPackStamp(contentPack));
 
   function appendAuditError(requestBody: string) {
     auditLog.append({
@@ -123,6 +126,13 @@ export function createServer(config: AuliteConfig, auditLog: AuditLog, version =
       mode: config.analysis.mode,
       domains,
       rulesLoaded: rules.length,
+      contentPack: {
+        name: contentPack.name,
+        version: contentPack.version,
+        status: contentPack.status,
+        digest: contentPack.digest,
+        reviewedAt: contentPack.reviewedAt,
+      },
       auditEntries: stats.total,
       auth: !!config.auth?.apiKeys?.length,
       rateLimit: config.rateLimit?.requestsPerMinute ?? null,

@@ -63,6 +63,11 @@ function findRulesDir(): string {
   );
 }
 
+/** Absolute path of the rules directory in use (explicit override or auto-detected). */
+export function resolveRulesDir(rulesDir?: string): string {
+  return rulesDir ? resolve(rulesDir) : findRulesDir();
+}
+
 function loadPack(dir: string, domain: string): LoadedRulePack {
   const rulesPath = resolve(dir, "rules.yml");
   const promptPath = resolve(dir, "prompt.txt");

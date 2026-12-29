@@ -124,6 +124,7 @@ export function printBanner(opts: {
   mode: string;
   domains: string[];
   rulesLoaded: number;
+  content: string;
   auth: boolean;
   rateLimit?: number;
   dashboard: boolean;
@@ -141,6 +142,7 @@ export function printBanner(opts: {
     `  ${ICONS.arrow}  ${c.bold}Provider:${c.reset} ${opts.provider}`,
     `  ${ICONS.arrow}  ${c.bold}Mode:${c.reset}     ${opts.mode === "enforcing" ? `${c.red}${opts.mode}${c.reset}` : opts.mode}`,
     `  ${ICONS.arrow}  ${c.bold}Domains:${c.reset}  ${opts.domains.join(", ")} ${c.dim}(${opts.rulesLoaded} rules)${c.reset}`,
+    `  ${ICONS.arrow}  ${c.bold}Content:${c.reset}  ${opts.content}`,
     `  ${ICONS.arrow}  ${c.bold}Auth:${c.reset}     ${opts.auth ? `${c.green}enabled${c.reset}` : `${c.dim}disabled${c.reset}`}`,
   ];
 
