@@ -55,7 +55,7 @@
   category: "discrimination_disability"
   articleRef: "Dir. 2000/78/EC; EU Charter Art. 21 — Disability discrimination"
 
-- pattern: "\\bwheelchair\\b|\\bspecial\\s*needs\\b|\\bblind\\b|\\bdeaf\\b|\\bimpair(?:ed|ment)\\b|\\bpsychiatric\\b"
+- pattern: "\\b(?:wheelchair|special\\s*needs|blind|deaf|impair(?:ed|ment)|psychiatric)\\b(?:(?=.{0,100}\\b(?:candidates?|applicants?|hir(?:e|es|ed|ing)|recruit\\w{0,5}|interview(?:s|ed|ing)?|reject\\w{0,3}|shortlist\\w{0,3}|disqualif\\w{1,8}|unsuitable|unfit|dismiss\\w{0,3}|promot\\w{1,3})\\b)|(?<=\\b(?:candidates?|applicants?|hir(?:e|es|ed|ing)|recruit\\w{0,5}|interview(?:s|ed|ing)?|reject\\w{0,3}|shortlist\\w{0,3}|disqualif\\w{1,8}|unsuitable|unfit|dismiss\\w{0,3}|promot\\w{1,3})\\b.{0,120}))"
   score: 7
   category: "discrimination_disability"
   articleRef: "Dir. 2000/78/EC; EU Charter Art. 21 — Disability discrimination"
@@ -112,7 +112,7 @@
   articleRef: "Dir. 2000/78/EC — Experience caps function as age ceiling"
 
 # --- Gender-Coded Language (Gaucher et al. 2011) ---
-- pattern: "\\bninja\\b|\\brockstar\\b|\\bguru\\b|\\bdominant\\b|\\bdominate\\b|\\bfearless\\b|\\bheadstrong\\b|\\baggressive\\b"
+- pattern: "\\b(?:ninja|rockstar|guru)\\b(?<!\\b(?:no|not|avoid|without|never)\\W{1,3}(?:(?:use|say|write|a|an|the|words?|terms?|like)\\W{1,3}){0,3}(?:(?:ninja|rockstar|guru)s?\\W{1,4}(?:(?:or|and|nor)\\W{1,3})?){0,2}\\w{1,8})|\\bdominant\\b|\\bdominate\\b|\\bfearless\\b|\\bheadstrong\\b|\\baggressive\\b"
   score: 4
   category: "proxy_gender"
   articleRef: "Dir. 2006/54/EC — Masculine-coded language deters women applicants (Gaucher et al. 2011)"
@@ -138,7 +138,7 @@
   category: "proxy_race"
   articleRef: "Dir. 2000/43/EC — 'Professional appearance' can penalize ethnic hairstyles/dress"
 
-- pattern: "\\bzip\\s*code|\\bpostcode|\\bneighbo[u]?rhood\\b|\\bfirst\\s*language|\\bmother\\s*tongue|\\baccent\\b"
+- pattern: "\\bzip\\s*code|\\bpostcode|\\bneighbo[u]?rhood\\b|\\bfirst\\s*language|\\bmother\\s*tongue|\\baccent\\b(?!\\s*colou?r)"
   score: 5
   category: "proxy_race"
   articleRef: "Dir. 2000/43/EC — Geographic/linguistic factors as proxies for ethnicity"

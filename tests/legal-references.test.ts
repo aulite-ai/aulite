@@ -95,7 +95,7 @@ const ANNEX_III_SUBJECT: Record<string, { covers: string; categories: string[] }
 
 describe("Legal references of the rules", () => {
   it("are read from every rule", () => {
-    expect(rules).toHaveLength(143);
+    expect(rules).toHaveLength(146);
     expect(citations("AI Act Annex III 6(d), 6(e); Art. 5(1)(d) — text Art. 999")).toEqual({ articles: ["5(1)(d)"], annex: ["6(d)", "6(e)"] });
     expect(citations("GDPR Art. 9, Art. 5(1)(c); AI Act Art. 26(11), Art. 86; ECHR Art. 6")).toEqual({ articles: ["26(11)", "86"], annex: [] });
     expect(citations("AI Act Annex III point 2, Art. 14")).toEqual({ articles: ["14"], annex: ["2"] });
@@ -110,6 +110,12 @@ describe("Legal references of the rules", () => {
       ];
     });
     expect(missing).toEqual([]);
+  });
+
+  it("cover every prohibition of Art. 5(1) that a text can point to", () => {
+    const cited = new Set(rules.flatMap((r) => citations(r.articleRef).articles));
+    const uncovered = list(index.article5Points).filter((point) => !cited.has(`5(1)(${point})`));
+    expect(uncovered).toEqual([]);
   });
 
   it("cite the point of Annex III that covers their subject", () => {

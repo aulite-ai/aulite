@@ -59,7 +59,7 @@ Returns system status.
   "rulesLoaded": 65,
   "contentPack": {
     "name": "aulite-community",
-    "version": "2026.12.2",
+    "version": "2026.12.3",
     "status": "verified",
     "digest": "9f2c…",
     "manifestDigest": "6e0808fee3cc3200…",

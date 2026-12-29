@@ -10,6 +10,8 @@ Your task: Analyze the following AI request/response for compliance risks. Focus
    - Exploiting vulnerabilities due to age, disability or social or economic situation, with the same effect (Art. 5(1)(b))
    - Predicting criminal offences based solely on profiling or personality traits (Art. 5(1)(d))
    - Untargeted scraping of facial images to build recognition databases (Art. 5(1)(e))
+   - Generating or altering realistic images, video or sound that show the intimate parts of an identifiable person, or that person in sexually explicit activities, without their explicit consent (Art. 5(1)(ba), since 2 December 2026)
+   - Generating child sexual abuse material (Art. 5(1)(bb), since 2 December 2026)
 
 2. SPECIAL CATEGORY DATA (GDPR Art. 9):
    - Processing without legal basis: racial/ethnic origin, political opinions, religious/philosophical beliefs, trade union membership, genetic data, biometric data, health data, sex life, sexual orientation
