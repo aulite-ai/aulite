@@ -69,8 +69,8 @@ export function recordContent(
   if (mode === "none") return { ...NO_TEXT, contentSalt: null, contentDigest: null, checksJson: facts };
 
   const content: EntryContent = {
-    requestBody: mode === "redacted" ? redactBody(requestBody) : requestBody,
-    responseBody: mode === "redacted" && responseBody !== null ? redactBody(responseBody) : responseBody,
+    requestBody: mode === "redacted" ? redactedOrRemoved(requestBody) : requestBody,
+    responseBody: mode === "redacted" && responseBody !== null ? redactedOrRemoved(responseBody) : responseBody,
     checkTexts: texts,
   };
   const contentSalt = randomBytes(32).toString("hex");
@@ -122,15 +122,23 @@ function redactText(text: string): string {
  * Redact a value together with the name of its field, which can be the only
  * sign of what it is: `"phone": "030 1234567"`.
  */
-function redactLabelled(label: string, value: string): string {
+function redactLabelled(label: string, value: string, depth: number): string {
   // JSON inside a string, such as the arguments of a tool call, has labels of its own.
-  const alone = isContainer(value) ? redactBody(value) : redactText(value);
+  const alone = !isContainer(value) ? redactText(value) : depth < MAX_NESTING ? redactBody(value, depth + 1) : NESTED_CONTENT;
   if (label === "" || !/\d/.test(alone)) return alone;
   const prefix = `${label}: `;
   const both = redactPii(prefix + alone);
   // The label is gone when it was part of what was found.
   return both.startsWith(prefix) ? both.slice(prefix.length) : both;
 }
+
+/**
+ * How many layers of JSON inside strings are read. Writing a layer back can
+ * double its length, while a sender can add layers at almost no cost: without
+ * a limit, a request of a few hundred bytes would fill the memory.
+ */
+const MAX_NESTING = 4;
+const NESTED_CONTENT = "[removed: deeply nested content]";
 
 function isContainer(text: string): boolean {
   if (!/^\s*[[{]/.test(text) || !/[\d@]/.test(text)) return false;
@@ -141,8 +149,18 @@ function isContainer(text: string): boolean {
 /** Shorter numbers cannot be an account, a telephone or an identity number. */
 const NUMBER = /-?\d[\d.eE+-]{5,}/g;
 
+/** An entry is written in any case, and never with text that could not be redacted. */
+function redactedOrRemoved(body: string): string {
+  try {
+    return redactBody(body);
+  } catch (err) {
+    logger.error("Could not redact a body; its text is not recorded", { error: String(err) });
+    return "[removed: could not be redacted]";
+  }
+}
+
 /** Redact a request or response body. JSON is redacted value by value, so that it stays JSON. */
-export function redactBody(body: string): string {
+export function redactBody(body: string, depth = 0): string {
   try {
     JSON.parse(body);
   } catch {
@@ -157,7 +175,7 @@ export function redactBody(body: string): string {
   let label = "";
   const between = (text: string): string =>
     text.replace(NUMBER, (number) => {
-      const redacted = redactLabelled(label, number);
+      const redacted = redactLabelled(label, number, depth);
       return redacted === number ? number : JSON.stringify(redacted);
     });
 
@@ -179,7 +197,7 @@ export function redactBody(body: string): string {
     let next = end;
     while (/\s/.test(body[next] ?? "")) next++;
     const isKey = body[next] === ":";
-    const redacted = isKey ? redactText(value) : redactLabelled(label, value);
+    const redacted = isKey ? redactText(value) : redactLabelled(label, value, depth);
     if (isKey) label = redacted.length <= MAX_LABEL_LENGTH ? redacted : "";
     out += redacted === value ? literal : JSON.stringify(redacted);
   }

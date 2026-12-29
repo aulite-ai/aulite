@@ -288,6 +288,30 @@ describe("Redacting a body", () => {
     }
   });
 
+  it("does not let layers of JSON inside strings multiply the text", () => {
+    // Each layer escapes only the backslash of the layer below, which makes it
+    // a little longer. Written back plainly, each layer doubles.
+    const layered = (layers: number): string => {
+      let body = `["${EMAIL}"]`;
+      for (let i = 0; i < layers; i++) {
+        body = `["${body.replace(/\\/g, "\\u005c").replace(/"/g, "\\u0022")}"]`;
+      }
+      return body;
+    };
+    for (const layers of [1, 3, 5, 40]) {
+      const body = layered(layers);
+      expect(body.length).toBeLessThan(10_000);
+      const redacted = redactBody(body);
+      expect(redacted.length).toBeLessThan(2 * body.length + 100);
+      expect(redacted).not.toContain(EMAIL);
+      expect(redacted).toContain(layers <= 4 ? "[redacted: email address]" : "[removed: deeply nested content]");
+      expect(() => JSON.parse(redacted)).not.toThrow();
+    }
+    log.setContentMode("redacted");
+    log.append({ ...entry, requestBody: layered(40) });
+    expect(log.verify()).toEqual({ valid: true, entriesChecked: 1 });
+  });
+
   it("takes out files", () => {
     const file = Buffer.from("scan of an identity card ".repeat(40)).toString("base64");
     const body = JSON.stringify({
