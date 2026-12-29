@@ -19,6 +19,74 @@ export interface AuditEntry {
   contentPack?: string;
 }
 
+/**
+ * Format of the entry hash written by this version. Version 2 also covers
+ * `domains`, `client_id` and `metadata`. Entries written before it carry no
+ * version and keep the hash input they were written with.
+ */
+export const ENTRY_HASH_VERSION = 2;
+
+/** A row of `audit_entries`, as stored, in the terms the entry hash is computed over. */
+interface HashedEntry {
+  id: unknown;
+  sequence: unknown;
+  timestamp: unknown;
+  prevHash: unknown;
+  requestBody: unknown;
+  responseBody: unknown;
+  provider: unknown;
+  model: unknown;
+  riskScore: unknown;
+  riskLevel: unknown;
+  actionTaken: unknown;
+  checksJson: unknown;
+  contentPack: unknown;
+  hashVersion: unknown;
+  domains: unknown;
+  clientId: unknown;
+  metadata: unknown;
+}
+
+/**
+ * The hash of an entry in the format its `hashVersion` names, or null if this
+ * version does not know that format. Used for writing and for verifying, so the
+ * two cannot drift apart.
+ */
+function computeEntryHash(e: HashedEntry): string | null {
+  const base = {
+    // Entries written before content stamping have no pack and no such key.
+    ...(e.contentPack !== null ? { contentPack: e.contentPack } : {}),
+    id: e.id,
+    sequence: e.sequence,
+    timestamp: e.timestamp,
+    prevHash: e.prevHash,
+    requestBody: e.requestBody,
+    responseBody: e.responseBody,
+    provider: e.provider,
+    model: e.model,
+    riskScore: e.riskScore,
+    riskLevel: e.riskLevel,
+    actionTaken: e.actionTaken,
+    checksJson: e.checksJson,
+  };
+
+  if (e.hashVersion === null) return hashAuditEntry(base);
+
+  if (e.hashVersion === ENTRY_HASH_VERSION) {
+    // The version is part of the input: clearing it on a stored entry changes
+    // the expected hash, so an entry cannot be moved back to the older format.
+    return hashAuditEntry({
+      ...base,
+      hashVersion: ENTRY_HASH_VERSION,
+      domains: e.domains,
+      clientId: e.clientId,
+      metadata: e.metadata,
+    });
+  }
+
+  return null;
+}
+
 interface ParsedCheck {
   check: string;
   riskScore: number;
@@ -43,12 +111,12 @@ export class AuditLog {
         id, sequence, timestamp, prev_hash, entry_hash,
         request_body, response_body, provider, model,
         risk_score, risk_level, action_taken, checks_json, domains,
-        client_id, metadata, content_pack
+        client_id, metadata, content_pack, hash_version
       ) VALUES (
         @id, @sequence, @timestamp, @prevHash, @entryHash,
         @requestBody, @responseBody, @provider, @model,
         @riskScore, @riskLevel, @actionTaken, @checksJson, @domains,
-        @clientId, @metadata, @contentPack
+        @clientId, @metadata, @contentPack, @hashVersion
       )
     `);
 
@@ -78,42 +146,30 @@ export class AuditLog {
     const domainsJson = JSON.stringify(entry.domains ?? []);
     const contentPack = entry.contentPack ?? this.contentPack;
 
-    const entryHash = hashAuditEntry({
-      ...(contentPack !== null ? { contentPack } : {}),
+    // The row exactly as it will be stored: what is hashed is what is written.
+    const row = {
       id,
       sequence,
       timestamp,
       prevHash,
       requestBody: entry.requestBody,
-      responseBody: entry.responseBody,
+      responseBody: entry.responseBody ?? null,
       provider: entry.provider,
-      model: entry.model,
+      model: entry.model ?? null,
       riskScore: entry.riskScore ?? 0,
       riskLevel: entry.riskLevel ?? "none",
       actionTaken: entry.actionTaken ?? "pass",
       checksJson: entry.checksJson ?? "[]",
-    });
+      domains: domainsJson,
+      clientId: entry.clientId ?? null,
+      metadata: entry.metadata ?? null,
+      contentPack,
+      hashVersion: ENTRY_HASH_VERSION,
+    };
+    const entryHash = computeEntryHash(row) as string;
 
     const insertAll = this.db.transaction(() => {
-      this.insertStmt.run({
-        id,
-        sequence,
-        timestamp,
-        prevHash,
-        entryHash,
-        requestBody: entry.requestBody,
-        responseBody: entry.responseBody ?? null,
-        provider: entry.provider,
-        model: entry.model ?? null,
-        riskScore: entry.riskScore ?? 0,
-        riskLevel: entry.riskLevel ?? "none",
-        actionTaken: entry.actionTaken ?? "pass",
-        checksJson: entry.checksJson ?? "[]",
-        domains: domainsJson,
-        clientId: entry.clientId ?? null,
-        metadata: entry.metadata ?? null,
-        contentPack,
-      });
+      this.insertStmt.run({ ...row, entryHash });
 
       if (entry.checksJson && entry.checksJson !== "[]") {
         try {
@@ -151,7 +207,8 @@ export class AuditLog {
       .prepare(
         `SELECT id, sequence, timestamp, prev_hash, entry_hash,
                 request_body, response_body, provider, model,
-                risk_score, risk_level, action_taken, checks_json, content_pack
+                risk_score, risk_level, action_taken, checks_json, content_pack,
+                hash_version, domains, client_id, metadata
          FROM audit_entries ORDER BY sequence ASC`,
       )
       .iterate() as Iterable<Record<string, unknown>>;
@@ -166,9 +223,9 @@ export class AuditLog {
         return { valid: false, brokenAt: row.sequence as number, entriesChecked: count };
       }
 
-      // Entries written before content stamping have no pack and keep their original hash input.
-      const computed = hashAuditEntry({
-        ...(row.content_pack !== null ? { contentPack: row.content_pack } : {}),
+      // An entry in a hash format this version does not know cannot be verified,
+      // and is reported as broken rather than assumed good.
+      const computed = computeEntryHash({
         id: row.id,
         sequence: row.sequence,
         timestamp: row.timestamp,
@@ -181,9 +238,14 @@ export class AuditLog {
         riskLevel: row.risk_level,
         actionTaken: row.action_taken,
         checksJson: row.checks_json,
+        contentPack: row.content_pack,
+        hashVersion: row.hash_version,
+        domains: row.domains,
+        clientId: row.client_id,
+        metadata: row.metadata,
       });
 
-      if (computed !== row.entry_hash) {
+      if (computed === null || computed !== row.entry_hash) {
         return { valid: false, brokenAt: row.sequence as number, entriesChecked: count };
       }
 

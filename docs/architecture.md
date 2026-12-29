@@ -42,6 +42,10 @@ Entry 3: prev_hash = entry_hash₂,  entry_hash = sha256(...)
 
 If any entry is modified, the chain breaks. Verification: `GET /verify`.
 
+The entry hash covers the entry's id, sequence, timestamp, previous hash, request and response bodies, provider, model, risk score, risk level, action, check results, content pack, domains, client id and metadata.
+
+Each entry stores the format of its hash in `hash_version`. Entries written before 0.6 have none and keep the hash they were written with: it does not cover `domains`, `client_id` or `metadata` (and, before 0.5, the content pack), so those columns of older entries can be changed without breaking the chain. An entry cannot be moved back to the older format, because the version is itself part of the hash.
+
 Two tables:
 - `audit_entries` — one row per request (request/response bodies, scores, metadata)
 - `check_details` — normalized check results for efficient dashboard queries
