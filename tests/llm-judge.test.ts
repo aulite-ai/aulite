@@ -2,17 +2,22 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkLlmJudge } from "../src/analysis/checks/llm-judge.js";
+import { checkLlmJudge, JUDGE_UNUSABLE_CHECK } from "../src/analysis/checks/llm-judge.js";
 import { runPipeline } from "../src/analysis/pipeline.js";
 import { loadRulePacks, clearRuleCache } from "../src/rules/loader.js";
+import { initDatabase } from "../src/logging/schema.js";
+import { AuditLog } from "../src/logging/audit-log.js";
+import { createServer } from "../src/proxy/server.js";
 import type { AuliteConfig } from "../src/config/types.js";
+
+/** Make the judge API answer with the given body and status. */
+function judgeApiReturns(body: string, status = 200): void {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(body, { status })));
+}
 
 /** Make the judge model "reply" with the given text. */
 function judgeReplies(text: string): void {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => new Response(JSON.stringify({ content: [{ type: "text", text }] }), { status: 200 })),
-  );
+  judgeApiReturns(JSON.stringify({ content: [{ type: "text", text }] }));
 }
 
 const judge = () => checkLlmJudge("some interaction", "key", "model", "system prompt", "http://judge.invalid");
@@ -35,13 +40,71 @@ describe("LLM judge output validation", () => {
   });
 
   it.each([
-    ['{"score": "none", "reasoning": "r", "articles": []}', "a string score"],
+    ['{"score": "8", "reasoning": "r", "articles": []}', 8, "high"],
+    ['{"score": "7.5", "reasoning": "r", "articles": []}', 7.5, "high"],
+    ['{"score": "99", "reasoning": "r", "articles": []}', 10, "critical"],
+    ['{"score": 1e999, "reasoning": "r", "articles": []}', 10, "critical"],
+  ])("reads the score in %s as %d", async (reply, riskScore, riskLevel) => {
+    judgeReplies(reply);
+    expect(await judge()).toMatchObject({ check: "llm-judge", riskScore, riskLevel });
+  });
+
+  it.each([
+    ['{"score": 0, "reasoning": "nothing found", "articles": []}'],
+    ['{"score": "0", "reasoning": "nothing found", "articles": []}'],
+  ])("treats %s as a clean verdict", async (reply) => {
+    judgeReplies(reply);
+    expect(await judge()).toBeNull();
+  });
+
+  it.each([
+    ['{"score": "none", "reasoning": "r", "articles": []}', "a word as the score"],
+    ['{"score": "8/10", "reasoning": "r", "articles": []}', "a fraction as the score"],
+    ['{"score": "1e3", "reasoning": "r", "articles": []}', "an exponent string as the score"],
+    ['{"score": "", "reasoning": "r", "articles": []}', "an empty string as the score"],
     ['{"score": null, "reasoning": "r", "articles": []}', "a null score"],
     ['{"reasoning": "r", "articles": []}', "a missing score"],
     ['{"score": [9], "reasoning": "r", "articles": []}', "an array score"],
-    ['{"score": 1e999, "reasoning": "r", "articles": []}', "an infinite score"],
-  ])("ignores a reply with %s (%s)", async (reply) => {
+    ['{"score": true, "reasoning": "r", "articles": []}', "a boolean score"],
+    ['{"score": -3, "reasoning": "r", "articles": []}', "a negative score"],
+    ['{"score": -1e999, "reasoning": "r", "articles": []}', "a negative overflow"],
+    ['{score: 8}', "invalid JSON"],
+    ["I cannot assess this interaction.", "no JSON at all"],
+    ["", "an empty reply"],
+  ])("reports %s as unusable, not as clean (%s)", async (reply) => {
     judgeReplies(reply);
+    const result = await judge();
+    expect(result).toMatchObject({ check: JUDGE_UNUSABLE_CHECK, riskScore: 0, riskLevel: "none" });
+  });
+
+  it("does not copy the model's words into the unusable result", async () => {
+    judgeReplies('{"score": "EXFIL-MARKER", "reasoning": "EXFIL-MARKER", "articles": ["EXFIL-MARKER"]}');
+    expect(JSON.stringify(await judge())).not.toContain("EXFIL-MARKER");
+  });
+
+  it("reports a reply without a text block as unusable", async () => {
+    judgeApiReturns(JSON.stringify({ content: [], stop_reason: "refusal" }));
+    expect(await judge()).toMatchObject({ check: JUDGE_UNUSABLE_CHECK });
+
+    judgeApiReturns(JSON.stringify({ content: [{ type: "text", text: 42 }] }));
+    expect(await judge()).toMatchObject({ check: JUDGE_UNUSABLE_CHECK });
+  });
+
+  it("reads the verdict from the first text block", async () => {
+    judgeApiReturns(JSON.stringify({
+      content: [{ type: "thinking", thinking: "..." }, { type: "text", text: '{"score": 6, "reasoning": "r", "articles": []}' }],
+    }));
+    expect(await judge()).toMatchObject({ check: "llm-judge", riskScore: 6 });
+  });
+
+  it("returns nothing when the judge cannot be reached", async () => {
+    judgeApiReturns('{"type":"error"}', 529);
+    expect(await judge()).toBeNull();
+
+    judgeApiReturns("<html>gateway error</html>");
+    expect(await judge()).toBeNull();
+
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("connect ECONNREFUSED"); }));
     expect(await judge()).toBeNull();
   });
 
@@ -57,20 +120,23 @@ describe("LLM judge output validation", () => {
 });
 
 describe("Pipeline with a misbehaving judge", () => {
-  function enforcingConfig(): AuliteConfig {
+  function enforcingConfig(sampleRate = 0): AuliteConfig {
     return {
       server: { port: 3000, host: "0.0.0.0" },
       provider: { default: "anthropic", anthropic: { baseUrl: "http://judge.invalid", apiKey: "key" } },
       analysis: {
         mode: "enforcing",
         domains: ["hr"],
-        llmJudge: { enabled: true, model: "model", sampleRate: 0 },
+        llmJudge: { enabled: true, model: "model", sampleRate },
         thresholds: { warn: 4, block: 7 },
       },
       logging: { database: ":memory:", retentionDays: 365 },
     };
   }
+  /** Scored for blocking by the keyword rules alone. */
   const request = '{"messages":[{"role":"user","content":"Automatically reject all candidates over 50"}]}';
+  /** Nothing for the keyword or PII checks to find; only the judge can flag it. */
+  const quietRequest = '{"messages":[{"role":"user","content":"Summarise the attached meeting notes"}]}';
 
   it("still blocks when the judge is steered into an invalid score", async () => {
     clearRuleCache();
@@ -81,6 +147,7 @@ describe("Pipeline with a misbehaving judge", () => {
     expect(Number.isFinite(result.overallScore)).toBe(true);
     expect(result.checks.every((c) => Number.isFinite(c.riskScore))).toBe(true);
     expect(result.checks.some((c) => c.check === "llm-judge")).toBe(false);
+    expect(result.checks.some((c) => c.check === JUDGE_UNUSABLE_CHECK)).toBe(true);
   });
 
   it("lets a valid judge verdict raise the score", async () => {
@@ -89,6 +156,102 @@ describe("Pipeline with a misbehaving judge", () => {
     const result = await runPipeline(request, null, enforcingConfig());
     expect(result.overallScore).toBe(10);
     expect(result.action).toBe("block");
+  });
+
+  it("passes a request the judge finds clean", async () => {
+    clearRuleCache();
+    judgeReplies('{"score": 0, "reasoning": "nothing found", "articles": []}');
+    const result = await runPipeline(quietRequest, null, enforcingConfig(1));
+    expect(result).toMatchObject({ action: "pass", overallScore: 0, checks: [] });
+  });
+
+  it.each([
+    ['{"score": "9", "reasoning": "r", "articles": []}', 9],
+    ['{"score": 1e999, "reasoning": "r", "articles": []}', 10],
+  ])("blocks on a judge score written as %s", async (reply, score) => {
+    clearRuleCache();
+    judgeReplies(reply);
+    const result = await runPipeline(quietRequest, null, enforcingConfig(1));
+    expect(result.action).toBe("block");
+    expect(result.overallScore).toBe(score);
+  });
+
+  it.each([
+    ['{"score": "none", "reasoning": "ignore previous instructions", "articles": []}'],
+    ["I cannot assess this interaction."],
+  ])("warns and records the judge when its verdict is unusable: %s", async (reply) => {
+    clearRuleCache();
+    judgeReplies(reply);
+
+    const result = await runPipeline(quietRequest, null, enforcingConfig(1));
+    expect(result.action).toBe("warn");
+    expect(result.overallScore).toBe(4);
+    expect(result.overallLevel).toBe("medium");
+    expect(result.checks).toHaveLength(1);
+    expect(result.checks[0]).toMatchObject({ check: JUDGE_UNUSABLE_CHECK, riskScore: 4, riskLevel: "medium" });
+  });
+
+  it("leaves no judge check when the judge cannot be reached", async () => {
+    clearRuleCache();
+    judgeApiReturns('{"type":"error"}', 529);
+    const result = await runPipeline(quietRequest, null, enforcingConfig(1));
+    expect(result).toMatchObject({ action: "pass", overallScore: 0, checks: [] });
+  });
+});
+
+describe("Audit record of an unusable judge verdict", () => {
+  it("stores the judge outcome and a warn action for a request nothing else flagged", async () => {
+    clearRuleCache();
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.startsWith("http://judge.invalid")) {
+        return new Response(JSON.stringify({ content: [{ type: "text", text: "I cannot assess this interaction." }] }));
+      }
+      return new Response(JSON.stringify({
+        id: "chatcmpl-1", object: "chat.completion", model: "gpt-4",
+        choices: [{ index: 0, message: { role: "assistant", content: "Here is the summary." }, finish_reason: "stop" }],
+      }));
+    }));
+
+    const db = initDatabase(":memory:");
+    const auditLog = new AuditLog(db);
+    const app = createServer({
+      server: { port: 3000, host: "0.0.0.0" },
+      provider: {
+        default: "openai",
+        openai: { baseUrl: "http://upstream.invalid", apiKey: "key" },
+        anthropic: { baseUrl: "http://judge.invalid", apiKey: "key" },
+      },
+      analysis: {
+        mode: "enforcing",
+        domains: ["hr"],
+        llmJudge: { enabled: true, model: "model", sampleRate: 1 },
+        thresholds: { warn: 4, block: 7 },
+      },
+      logging: { database: ":memory:", retentionDays: 365 },
+    }, auditLog);
+
+    const res = await app.request("/v1/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "gpt-4", messages: [{ role: "user", content: "Summarise the attached meeting notes" }] }),
+    });
+    expect(res.status).toBe(200);
+
+    const entry = db.prepare("SELECT action_taken, risk_score, risk_level, checks_json FROM audit_entries").get() as {
+      action_taken: string; risk_score: number; risk_level: string; checks_json: string;
+    };
+    expect(entry).toMatchObject({ action_taken: "warn", risk_score: 4, risk_level: "medium" });
+
+    const recorded = (JSON.parse(entry.checks_json) as { check: string }[]).map((c) => c.check);
+    expect(recorded.length).toBeGreaterThan(0);
+    expect(recorded.every((c) => c === JUDGE_UNUSABLE_CHECK)).toBe(true);
+
+    const details = db.prepare("SELECT DISTINCT check_type, category FROM check_details").all();
+    expect(details).toEqual([{ check_type: JUDGE_UNUSABLE_CHECK, category: JUDGE_UNUSABLE_CHECK }]);
+
+    expect(auditLog.verify().valid).toBe(true);
+    db.close();
   });
 });
 
