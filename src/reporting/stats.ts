@@ -1,5 +1,9 @@
 import type Database from "better-sqlite3";
 import { parseContentPackStamp } from "../rules/content-pack.js";
+import {
+  checkCertificate, parseSubscriberStamp,
+  type CheckOptions, type SubscriberCertificate, type SubscriberStamp,
+} from "../attestation/certificate.js";
 
 export interface DateRange {
   from: string; // ISO date
@@ -217,4 +221,78 @@ export function getFullStats(db: Database.Database, range: DateRange) {
     providers: getProviderStats(db, range),
     incidents: getIncidents(db, range),
   };
+}
+
+export interface SubscriberUsage {
+  /** What the entries recorded, or null for entries written without a subscriber certificate. */
+  stamp: SubscriberStamp | null;
+  /**
+   * The certificate, if the one stored with the log under the recorded digest
+   * is signed by a trusted Aulite key now. Null means the name in the stamp is
+   * not attested: `problem` says why.
+   */
+  certificate: SubscriberCertificate | null;
+  /** The stored certificate text and signature, for independent verification. */
+  file: { certificate: string; signature: string } | null;
+  problem: string | null;
+  entries: number;
+  firstSeen: string;
+  lastSeen: string;
+}
+
+/**
+ * Whose evidence the audit entries of a period are, read from the hash-chained
+ * log. The recorded name is not taken on trust: the certificate stored with
+ * the log is checked again against the publisher keys.
+ */
+export function getSubscriberUsage(db: Database.Database, range: DateRange, options: CheckOptions = {}): SubscriberUsage[] {
+  const rows = db.prepare(`
+    SELECT
+      subscriber as stamp,
+      COUNT(*) as entries,
+      MIN(timestamp) as firstSeen,
+      MAX(timestamp) as lastSeen
+    FROM audit_entries
+    WHERE timestamp >= @from AND timestamp <= @to
+    GROUP BY subscriber
+    ORDER BY firstSeen ASC
+  `).all({ from: range.from, to: range.to }) as Array<{
+    stamp: string | null;
+    entries: number;
+    firstSeen: string;
+    lastSeen: string;
+  }>;
+
+  const findCertificate = db.prepare("SELECT certificate, signature FROM subscriber_certificates WHERE digest = ?");
+
+  return rows.map((row) => {
+    const usage = { entries: row.entries, firstSeen: row.firstSeen, lastSeen: row.lastSeen };
+    if (row.stamp === null) return { stamp: null, certificate: null, file: null, problem: null, ...usage };
+
+    const stamp = parseSubscriberStamp(row.stamp);
+    if (!stamp) {
+      return { stamp: null, certificate: null, file: null, problem: "the subscriber record of these entries cannot be read", ...usage };
+    }
+
+    const stored = findCertificate.get(stamp.digest) as { certificate: string; signature: string } | undefined;
+    if (!stored) {
+      return { stamp, certificate: null, file: null, problem: "the certificate is not stored with the audit log", ...usage };
+    }
+
+    const checked = checkCertificate(stored, options);
+    const signed = checked.status === "verified" || checked.status === "expired";
+    // The stamp is covered by the entry hash; the certificate must be the one it names.
+    const matches =
+      checked.digest === stamp.digest &&
+      checked.certificate?.serial === stamp.serial &&
+      checked.certificate?.subscriber === stamp.subscriber;
+
+    if (!signed || !matches || !checked.certificate) {
+      const problem = !signed
+        ? checked.problem ?? "the certificate is not signed by a trusted Aulite key"
+        : "the stored certificate is not the one these entries name";
+      return { stamp, certificate: null, file: null, problem, ...usage };
+    }
+    return { stamp, certificate: checked.certificate, file: stored, problem: null, ...usage };
+  });
 }

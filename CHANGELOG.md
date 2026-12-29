@@ -5,10 +5,13 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 ## Unreleased
 
 ### Added
+- **Subscriber certificate.** A certificate issued and signed by Aulite names the organisation a deployment's evidence belongs to. Every audit entry records it under the entry hash, the certificate is stored with the audit log, and the Art. 12 audit report prints it with a signature that can be checked without access to the deployment. It unlocks nothing: without one, every feature works the same. See [docs/subscriber-certificate.md](docs/subscriber-certificate.md).
+- `aulite certificate show | issue`, the `subscriber.certificate` setting and `AULITE_CERTIFICATE`.
+- `GET /health` returns `subscriberCertificate` (the status only).
 - `analysis.llmJudge.failClosed`: when on, a triggered judge that gives no verdict (unreachable, timed out, or an unreadable reply) is scored at the `block` threshold. Off by default.
 
 ### Security
-- **The entry hash now covers `domains`, `client_id` and `metadata`.** These three columns of an audit entry could be edited without breaking the chain. New entries store the format of their hash in a `hash_version` column, and the version is part of the hash, so an entry cannot be moved back to the older format. Entries written by earlier versions keep their hash and still verify; their three columns stay uncovered.
+- **The entry hash now covers `domains`, `client_id`, `metadata` and the subscriber record.** The first three columns of an audit entry could be edited without breaking the chain. New entries store the format of their hash in a `hash_version` column, and the version is part of the hash, so an entry cannot be moved back to the older format. Entries written by earlier versions keep their hash and still verify; those columns of theirs stay uncovered.
 - **The LLM judge has a time limit of 15 s.** The request to the judge had none, and the proxy waits for the judge before forwarding, so a hanging judge held the request open.
 - Text sent to the judge is cut without splitting a character in two, and an error the judged text can cause at the judge API (HTTP 400, 413, 422) counts as an unreadable verdict, not as an outage.
 
@@ -16,6 +19,9 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 - A judge that gives no answer (unreachable, an error reply, a timeout) is recorded in the audit entry as an `llm-judge-unavailable` check with score 0. Before, it left a line in the server log only.
 - Startup warns when the LLM judge is enabled without an Anthropic provider.
 - `GET /verify` and `aulite verify` report an entry in a hash format they do not know as broken. This is what an older engine will report for a log written by a newer one.
+
+### Fixed
+- **Report footers.** The footer and page number were printed on the last page only, the number read "Page 2 of 1", and every audit, FRIA and monitoring report ended with an extra blank page. Each page now carries the footer and its number.
 
 ## 0.5.2 "Annals" — 2026-12-29
 

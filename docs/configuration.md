@@ -34,6 +34,9 @@ analysis:
     warn: 4
     block: 7
 
+subscriber:
+  certificate: ./aulite-certificate.json   # optional, see subscriber-certificate.md
+
 auth:
   apiKeys:
     - "your-secret-key"
@@ -61,6 +64,7 @@ logging:
 | `AULITE_API_KEYS` | Comma-separated proxy API keys | — (auth disabled) |
 | `AULITE_RATE_LIMIT` | Max requests per minute | — (unlimited) |
 | `AULITE_RULES_DIR` | Custom rules directory path | auto-detected |
+| `AULITE_CERTIFICATE` | Path to the [subscriber certificate](subscriber-certificate.md) file | — (none) |
 | `AULITE_LOG_LEVEL` | Log level (debug, info, warn, error) | `info` |
 | `AZURE_OPENAI_API_VERSION` | Azure API version | `2024-02-01` |
 

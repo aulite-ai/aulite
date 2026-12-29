@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS audit_entries (
   metadata        TEXT,
 
   content_pack    TEXT,
+  subscriber      TEXT,
 
   hash_version    INTEGER
 );
@@ -73,6 +74,15 @@ CREATE TABLE IF NOT EXISTS anchors (
   status                TEXT NOT NULL DEFAULT 'pending'
 );
 
+-- Subscriber certificates seen by this deployment, stored once under the sha256
+-- of their text. Audit entries name a certificate by that digest.
+CREATE TABLE IF NOT EXISTS subscriber_certificates (
+  digest       TEXT PRIMARY KEY,
+  certificate  TEXT NOT NULL,
+  signature    TEXT NOT NULL,
+  first_seen   TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_anchor_sequence ON anchors(anchored_sequence);
 CREATE INDEX IF NOT EXISTS idx_anchor_status ON anchors(status);
 `;
@@ -81,6 +91,7 @@ const MIGRATIONS = [
   "ALTER TABLE audit_entries ADD COLUMN domains TEXT NOT NULL DEFAULT '[]'",
   "ALTER TABLE audit_entries ADD COLUMN content_pack TEXT",
   "ALTER TABLE audit_entries ADD COLUMN hash_version INTEGER",
+  "ALTER TABLE audit_entries ADD COLUMN subscriber TEXT",
   "ALTER TABLE anchors ADD COLUMN inclusion_proof_json TEXT",
   "ALTER TABLE anchors ADD COLUMN checkpoint TEXT",
   "ALTER TABLE anchors ADD COLUMN signed_entry_timestamp TEXT",

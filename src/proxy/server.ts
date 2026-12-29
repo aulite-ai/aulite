@@ -10,6 +10,7 @@ import type { AuditLog } from "../logging/audit-log.js";
 import { forwardRequest } from "./forwarder.js";
 import { forwardStreamingRequest } from "./stream.js";
 import { runPipeline } from "../analysis/pipeline.js";
+import { readCertificate, certificateAt, subscriberStamp, type CheckOptions } from "../attestation/certificate.js";
 import { scoreToLevel } from "../analysis/types.js";
 import { loadRulePacks, resolveRulesDir } from "../rules/loader.js";
 import { getContentPack, contentPackStamp } from "../rules/content-pack.js";
@@ -43,11 +44,24 @@ function resolveAction(pre: string, post: string): string {
   return "pass";
 }
 
-export function createServer(config: AuliteConfig, auditLog: AuditLog, version = "0.0.0"): Hono {
+export function createServer(
+  config: AuliteConfig,
+  auditLog: AuditLog,
+  version = "0.0.0",
+  certificateOptions: CheckOptions = {},
+): Hono {
   const app = new Hono();
   const domains = config.analysis.domains;
   const contentPack = getContentPack(resolveRulesDir(config.analysis.rulesDir));
   auditLog.setContentPack(contentPackStamp(contentPack));
+
+  // Whose evidence this is. Read once; judged again at every entry, because a
+  // certificate can expire while the server runs.
+  const certificate = readCertificate(config.subscriber?.certificate, certificateOptions);
+  if (certificate.digest && certificate.file && (certificate.status === "verified" || certificate.status === "expired")) {
+    auditLog.rememberCertificate(certificate.digest, certificate.file);
+  }
+  auditLog.setSubscriber(() => subscriberStamp(certificateAt(certificate, new Date())));
 
   function appendAuditError(requestBody: string) {
     auditLog.append({
@@ -134,6 +148,8 @@ export function createServer(config: AuliteConfig, auditLog: AuditLog, version =
         manifestDigest: contentPack.manifestDigest,
         reviewedAt: contentPack.reviewedAt,
       },
+      // The status only: this endpoint needs no key, and the name of the organisation is not public.
+      subscriberCertificate: certificateAt(certificate, new Date()).status,
       auditEntries: stats.total,
       auth: !!config.auth?.apiKeys?.length,
       rateLimit: config.rateLimit?.requestsPerMinute ?? null,

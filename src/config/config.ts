@@ -82,6 +82,9 @@ export function loadConfig(): AuliteConfig {
   if (process.env.AULITE_RULES_DIR) {
     config.analysis.rulesDir = process.env.AULITE_RULES_DIR;
   }
+  if (process.env.AULITE_CERTIFICATE) {
+    config.subscriber = { ...config.subscriber, certificate: process.env.AULITE_CERTIFICATE };
+  }
   if (process.env.AULITE_API_KEYS) {
     config.auth = {
       apiKeys: process.env.AULITE_API_KEYS.split(",").map((s) => s.trim()).filter(Boolean),

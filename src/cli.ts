@@ -22,6 +22,9 @@ switch (command) {
   case "content":
     await runContent();
     break;
+  case "certificate":
+    await runCertificate();
+    break;
   case "--version":
   case "-v":
   case "version": {
@@ -53,6 +56,7 @@ function printUsage(): void {
     aulite verify     Verify the audit hash-chain + anchors (--online to check Rekor)
     aulite anchor     Anchor the current chain head to the Rekor transparency log
     aulite content    Check the installed rule content against its signed manifest
+    aulite certificate  Show the subscriber certificate this deployment records evidence under
     aulite version    Print the version and release codename
     aulite help       Show this help message
 
@@ -60,6 +64,7 @@ function printUsage(): void {
     AULITE_DOMAINS         Comma-separated domains (e.g. "hr,finance")
     AULITE_PORT            Server port (default: 3000)
     AULITE_RULES_DIR       Custom rules directory path
+    AULITE_CERTIFICATE     Path to the subscriber certificate file
     AULITE_ANCHOR_ENABLED  Enable periodic Rekor anchoring ("true"/"false")
     AULITE_REKOR_URL       Rekor base URL (default: https://rekor.sigstore.dev)
 
@@ -387,6 +392,107 @@ ${publicKeyPem}`);
   }
 
   console.error(`\n  Unknown content command: ${sub}\n  Use: aulite content [verify|sign|keygen]\n`);
+  process.exit(1);
+}
+
+async function runCertificate(): Promise<void> {
+  const { existsSync, readFileSync, writeFileSync } = await import("node:fs");
+  const { resolve } = await import("node:path");
+  const { readCertificate, issueCertificate, checkCertificate } = await import("./attestation/certificate.js");
+
+  const sub = process.argv[3] && !process.argv[3].startsWith("--") ? process.argv[3] : "show";
+  const args = process.argv.slice(sub === process.argv[3] ? 4 : 3);
+
+  const describe = (info: ReturnType<typeof readCertificate>): string => {
+    const label: Record<string, string> = {
+      verified: "VERIFIED — signed by Aulite, within its validity period",
+      expired: "EXPIRED — signed by Aulite, validity period over",
+      untrusted: "NOT ACCEPTED — not signed by a trusted Aulite key",
+      invalid: "NOT ACCEPTED — not a readable certificate",
+      none: "NONE — no certificate installed",
+    };
+    const c = info.certificate;
+    const lines = c
+      ? [
+          `  Subscriber:   ${c.subscriber}${c.subscriberId ? ` (${c.subscriberId})` : ""}`,
+          `  Certificate:  ${c.serial}, plan ${c.plan}`,
+          `  Valid:        ${c.issuedAt} to ${c.validUntil}`,
+          `  SHA-256:      ${info.digest}`,
+        ]
+      : [];
+    lines.push(`  Status:       ${label[info.status]}`);
+    if (info.status === "invalid" && info.problem) lines.push(`                ${info.problem}`);
+    return lines.join("\n");
+  };
+
+  if (sub === "show") {
+    let path = args.find((a) => !a.startsWith("--")) ?? process.env.AULITE_CERTIFICATE;
+    if (!path) {
+      try {
+        const { loadConfig } = await import("./config/config.js");
+        path = loadConfig().subscriber?.certificate;
+      } catch {
+        // No usable config: there is simply no certificate to show.
+      }
+    }
+    const info = readCertificate(path);
+    console.log(`\n  Certificate file: ${path ? resolve(path) : "—"}\n${describe(info)}\n`);
+    if (info.status === "none") {
+      console.log("  Evidence is recorded without a subscriber certificate. Every feature works the same.\n");
+    }
+    if (info.status === "invalid" || info.status === "untrusted") process.exit(1);
+    return;
+  }
+
+  if (sub === "issue") {
+    const subscriber = flagValue(args, "subscriber");
+    const serial = flagValue(args, "serial");
+    const plan = flagValue(args, "plan");
+    const validUntil = flagValue(args, "valid-until");
+    const out = flagValue(args, "out");
+    const keyPath = flagValue(args, "key") ?? process.env.AULITE_CONTENT_SIGNING_KEY;
+    if (!subscriber || !serial || !plan || !validUntil || !out || !keyPath) {
+      console.error(
+        "\n  Usage: aulite certificate issue --subscriber <legal name> --serial <number> --plan <plan>\n" +
+          "                                  --valid-until <YYYY-MM-DD> --out <file> --key <private key file>\n" +
+          "                                  [--id <registration or VAT number>] [--issued <YYYY-MM-DD>]\n\n" +
+          "  The key path can also come from AULITE_CONTENT_SIGNING_KEY.\n",
+      );
+      process.exit(1);
+    }
+    if (!existsSync(keyPath)) {
+      console.error(`\n  Signing key not found: ${keyPath}\n`);
+      process.exit(1);
+    }
+    const target = resolve(out);
+    if (existsSync(target)) {
+      console.error(`\n  ${target} already exists; refusing to overwrite a certificate.\n`);
+      process.exit(1);
+    }
+
+    let file;
+    try {
+      file = issueCertificate(
+        {
+          serial,
+          subscriber,
+          subscriberId: flagValue(args, "id") ?? null,
+          plan,
+          issuedAt: flagValue(args, "issued") ?? new Date().toISOString().slice(0, 10),
+          validUntil,
+        },
+        readFileSync(keyPath, "utf-8"),
+      );
+    } catch (err) {
+      console.error(`\n  ${err instanceof Error ? err.message : String(err)}\n`);
+      process.exit(1);
+    }
+    writeFileSync(target, `${JSON.stringify(file, null, 2)}\n`, { flag: "wx" });
+    console.log(`\n  Certificate written to ${target}\n${describe(checkCertificate(file))}\n`);
+    return;
+  }
+
+  console.error(`\n  Unknown certificate command: ${sub}\n  Use: aulite certificate [show|issue]\n`);
   process.exit(1);
 }
 

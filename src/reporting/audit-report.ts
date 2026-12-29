@@ -1,13 +1,18 @@
 import type Database from "better-sqlite3";
 import { createDoc, header, sectionTitle, paragraph, keyValue, table, footer } from "./pdf.js";
-import { getOverviewStats, getTopCategories, getTopArticleViolations, getTimeSeries, getProviderStats, getContentPackUsage, type DateRange } from "./stats.js";
+import { getOverviewStats, getTopCategories, getTopArticleViolations, getTimeSeries, getProviderStats, getContentPackUsage, getSubscriberUsage, type DateRange } from "./stats.js";
 import { listAnchors, verifyAnchorsAgainstChain } from "../logging/anchor.js";
+import type { CheckOptions } from "../attestation/certificate.js";
 
 /**
  * Generate an EU AI Act Art. 12 Compliance Audit Report.
  * Provides evidence of continuous monitoring and record-keeping.
  */
-export function generateAuditReport(db: Database.Database, range: DateRange): PDFKit.PDFDocument {
+export function generateAuditReport(
+  db: Database.Database,
+  range: DateRange,
+  certificateOptions: CheckOptions = {},
+): PDFKit.PDFDocument {
   const overview = getOverviewStats(db, range);
   const topCategories = getTopCategories(db, range, 15);
   const topArticles = getTopArticleViolations(db, range, 15);
@@ -188,6 +193,54 @@ export function generateAuditReport(db: Database.Database, range: DateRange): PD
       String(p.entries),
     ]);
     table(doc, ["Pack", "Version", "Integrity", "Content SHA-256", "Entries"], packRows, [115, 75, 150, 105, 50]);
+  } else {
+    paragraph(doc, "No audit entries in this period.");
+  }
+
+  sectionTitle(doc, "10. Evidence Holder");
+  paragraph(doc,
+    "A subscriber certificate names the organisation this evidence belongs to. Aulite issues and signs " +
+    "it. Each audit entry records the certificate it was written under, as part of the entry's hash, " +
+    "and the certificate is stored with the audit log. For this report the stored certificate was " +
+    "checked again against the publisher keys built into Aulite. Evidence without a certificate is " +
+    "complete evidence; it does not carry Aulite's statement of whose it is.",
+  );
+
+  const holders = getSubscriberUsage(db, range, certificateOptions);
+  if (holders.length > 0) {
+    const holderRows = holders.map((h) => [
+      h.certificate ? h.certificate.subscriber : h.stamp ? `${h.stamp.subscriber} (not verified)` : "No subscriber certificate",
+      h.stamp?.serial ?? "—",
+      h.stamp ? (h.stamp.status === "verified" ? "Valid" : "Expired") : "—",
+      h.certificate ? "Signed by Aulite" : h.stamp ? "Not verified" : "—",
+      String(h.entries),
+    ]);
+    table(doc, ["Subscriber", "Certificate", "When recorded", "Checked for this report", "Entries"], holderRows, [160, 95, 75, 115, 50]);
+
+    for (const h of holders) {
+      if (h.stamp && h.problem) {
+        paragraph(doc, `Certificate ${h.stamp.serial} could not be verified: ${h.problem}. The name it carries is a claim, not an attestation.`);
+      } else if (!h.stamp && h.problem) {
+        paragraph(doc, `${h.entries} entries: ${h.problem}.`);
+      }
+    }
+
+    const shown = new Set<string>();
+    for (const h of holders) {
+      if (!h.certificate || !h.file || !h.stamp || shown.has(h.stamp.digest)) continue;
+      shown.add(h.stamp.digest);
+      doc.moveDown(0.5);
+      keyValue(doc, "Subscriber", h.certificate.subscriber);
+      if (h.certificate.subscriberId) keyValue(doc, "Identifier", h.certificate.subscriberId);
+      keyValue(doc, "Certificate", `${h.certificate.serial} (${h.certificate.plan})`);
+      keyValue(doc, "Valid", `${h.certificate.issuedAt} to ${h.certificate.validUntil}`);
+      keyValue(doc, "Certificate SHA-256", h.stamp.digest);
+      // Printed in full, in base64, so that the signature can be checked without
+      // this deployment: line breaks and spaces in base64 carry no meaning.
+      const inGroups = (base64: string) => (base64.match(/.{1,76}/g) ?? []).join("\n");
+      paragraph(doc, `Certificate (base64 of its UTF-8 text):\n${inGroups(Buffer.from(h.file.certificate, "utf8").toString("base64"))}`);
+      paragraph(doc, `Signature (ECDSA P-384 with SHA-384, base64):\n${inGroups(h.file.signature)}`);
+    }
   } else {
     paragraph(doc, "No audit entries in this period.");
   }

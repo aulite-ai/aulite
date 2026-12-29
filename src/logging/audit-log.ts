@@ -17,11 +17,13 @@ export interface AuditEntry {
   metadata?: string;
   /** Rule content that evaluated this entry; defaults to the pack set via setContentPack(). */
   contentPack?: string;
+  /** Subscriber certificate the entry is recorded under; defaults to the one set via setSubscriber(). */
+  subscriber?: string | null;
 }
 
 /**
  * Format of the entry hash written by this version. Version 2 also covers
- * `domains`, `client_id` and `metadata`. Entries written before it carry no
+ * `domains`, `client_id`, `metadata` and `subscriber`. Entries written before it carry no
  * version and keep the hash input they were written with.
  */
 export const ENTRY_HASH_VERSION = 2;
@@ -45,6 +47,7 @@ interface HashedEntry {
   domains: unknown;
   clientId: unknown;
   metadata: unknown;
+  subscriber: unknown;
 }
 
 /**
@@ -81,6 +84,7 @@ function computeEntryHash(e: HashedEntry): string | null {
       domains: e.domains,
       clientId: e.clientId,
       metadata: e.metadata,
+      subscriber: e.subscriber,
     });
   }
 
@@ -102,6 +106,8 @@ export class AuditLog {
   private lastHash: string;
   private lastSequence: number;
   private contentPack: string | null = null;
+  private subscriber: string | null | (() => string | null) = null;
+  private insertCertificateStmt: Database.Statement;
 
   constructor(db: Database.Database) {
     this.db = db;
@@ -111,18 +117,23 @@ export class AuditLog {
         id, sequence, timestamp, prev_hash, entry_hash,
         request_body, response_body, provider, model,
         risk_score, risk_level, action_taken, checks_json, domains,
-        client_id, metadata, content_pack, hash_version
+        client_id, metadata, content_pack, subscriber, hash_version
       ) VALUES (
         @id, @sequence, @timestamp, @prevHash, @entryHash,
         @requestBody, @responseBody, @provider, @model,
         @riskScore, @riskLevel, @actionTaken, @checksJson, @domains,
-        @clientId, @metadata, @contentPack, @hashVersion
+        @clientId, @metadata, @contentPack, @subscriber, @hashVersion
       )
     `);
 
     this.insertCheckStmt = db.prepare(`
       INSERT INTO check_details (audit_entry_id, check_type, category, risk_score, article_ref, flagged_content)
       VALUES (@auditEntryId, @checkType, @category, @riskScore, @articleRef, @flaggedContent)
+    `);
+
+    this.insertCertificateStmt = db.prepare(`
+      INSERT OR IGNORE INTO subscriber_certificates (digest, certificate, signature, first_seen)
+      VALUES (@digest, @certificate, @signature, @firstSeen)
     `);
 
     const last = db
@@ -138,6 +149,29 @@ export class AuditLog {
     this.contentPack = stamp;
   }
 
+  /**
+   * Record this subscriber stamp on every entry appended from now on. A function
+   * is asked at each append, so that a certificate which expires while the
+   * server runs is recorded as expired from that day.
+   */
+  setSubscriber(stamp: string | null | (() => string | null)): void {
+    this.subscriber = stamp;
+  }
+
+  /**
+   * Keep a certificate with the evidence, under the sha256 of its text. Entries
+   * name it by that digest, so a report can print and re-check the certificate
+   * without the file it came from.
+   */
+  rememberCertificate(digest: string, file: { certificate: string; signature: string }): void {
+    this.insertCertificateStmt.run({
+      digest,
+      certificate: file.certificate,
+      signature: file.signature,
+      firstSeen: new Date().toISOString(),
+    });
+  }
+
   append(entry: AuditEntry): string {
     const id = uuidv4();
     const sequence = this.lastSequence + 1;
@@ -145,6 +179,10 @@ export class AuditLog {
     const prevHash = this.lastHash;
     const domainsJson = JSON.stringify(entry.domains ?? []);
     const contentPack = entry.contentPack ?? this.contentPack;
+    const subscriber =
+      entry.subscriber !== undefined
+        ? entry.subscriber
+        : typeof this.subscriber === "function" ? this.subscriber() : this.subscriber;
 
     // The row exactly as it will be stored: what is hashed is what is written.
     const row = {
@@ -164,6 +202,7 @@ export class AuditLog {
       clientId: entry.clientId ?? null,
       metadata: entry.metadata ?? null,
       contentPack,
+      subscriber,
       hashVersion: ENTRY_HASH_VERSION,
     };
     const entryHash = computeEntryHash(row) as string;
@@ -208,7 +247,7 @@ export class AuditLog {
         `SELECT id, sequence, timestamp, prev_hash, entry_hash,
                 request_body, response_body, provider, model,
                 risk_score, risk_level, action_taken, checks_json, content_pack,
-                hash_version, domains, client_id, metadata
+                hash_version, domains, client_id, metadata, subscriber
          FROM audit_entries ORDER BY sequence ASC`,
       )
       .iterate() as Iterable<Record<string, unknown>>;
@@ -243,6 +282,7 @@ export class AuditLog {
         domains: row.domains,
         clientId: row.client_id,
         metadata: row.metadata,
+        subscriber: row.subscriber,
       });
 
       if (computed === null || computed !== row.entry_hash) {

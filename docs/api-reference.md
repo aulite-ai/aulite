@@ -63,6 +63,7 @@ Returns system status.
     "manifestDigest": "6e0808fee3cc3200…",
     "reviewedAt": "2026-03-22"
   },
+  "subscriberCertificate": "none",
   "auditEntries": 1247,
   "auth": true,
   "rateLimit": 60

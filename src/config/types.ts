@@ -39,6 +39,11 @@ export interface AuliteConfig {
       block: number;
     };
   };
+  /** Who the evidence belongs to. Optional; nothing depends on it. */
+  subscriber?: {
+    /** Path to the subscriber certificate file issued by Aulite. */
+    certificate?: string;
+  };
   auth?: {
     apiKeys: string[];
   };

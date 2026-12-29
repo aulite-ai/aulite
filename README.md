@@ -169,6 +169,7 @@ npm run build        # production build
 - [Configuration](docs/configuration.md)
 - [API Reference](docs/api-reference.md)
 - [Content Packs](docs/content-packs.md)
+- [Subscriber Certificate](docs/subscriber-certificate.md)
 - [Changelog](CHANGELOG.md) · [Versioning](RELEASING.md)
 - [Providers](docs/providers.md)
 - [Self-Hosting](docs/self-hosting.md)
