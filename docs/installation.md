@@ -37,7 +37,7 @@ volumes:
 ## Build from Source
 
 ```bash
-git clone https://github.com/el1ght/aulite.git
+git clone https://github.com/aulite-ai/aulite.git
 cd aulite
 npm install
 cd dashboard && npm install && cd ..
