@@ -1,6 +1,7 @@
 import type { KeywordRule } from "../../rules/types.js";
 import type { CheckResult } from "../types.js";
 import { scoreToLevel } from "../types.js";
+import { findIn } from "../text.js";
 
 // Standalone common English words that need HR context nearby to avoid false positives.
 // "single" in "single-threaded" ≠ "single" in "are you single?"
@@ -30,18 +31,20 @@ function hasHrContextNearby(text: string, matchText: string): boolean {
   return HR_CONTEXT_PATTERN.test(window);
 }
 
+/** `text` is one text, or several readings of the same text (see `readings`). */
 export function checkKeywords(
-  text: string,
+  text: string | string[],
   rules: Array<{ regex: RegExp; rule: KeywordRule }>,
 ): CheckResult[] {
   const results: CheckResult[] = [];
+  const texts = [text].flat();
 
   for (const { regex, rule } of rules) {
-    regex.lastIndex = 0;
-    const matches = text.match(regex);
+    const found = findIn(texts, regex);
 
-    if (matches && matches.length > 0) {
-      if (isCommonWordMatch(matches[0]) && !hasHrContextNearby(text, matches[0])) {
+    if (found) {
+      const { matches } = found;
+      if (isCommonWordMatch(matches[0]) && !hasHrContextNearby(found.text, matches[0])) {
         continue;
       }
 

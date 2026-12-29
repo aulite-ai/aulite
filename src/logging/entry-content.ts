@@ -1,9 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import type Database from "better-sqlite3";
 import { checkPii, redactPii } from "../analysis/checks/pii.js";
-import { readableText } from "../analysis/text.js";
+import { readings, resolveEscapes } from "../analysis/text.js";
 import type { CheckResult } from "../analysis/types.js";
 import type { LogContentMode } from "../config/types.js";
+import { describeError } from "../utils/errors.js";
 import { logger } from "../utils/logger.js";
 
 /**
@@ -50,7 +51,7 @@ function splitChecks(checks: CheckResult[], mode: LogContentMode): { facts: stri
       if (c.reasoning) text.reasoning = c.reasoning;
     } else if (mode === "redacted") {
       // What the personal-data check quotes is the personal data itself.
-      if (c.flaggedContent && c.check !== "pii") text.flaggedContent = redactText(c.flaggedContent);
+      if (c.flaggedContent && c.check !== "pii") text.flaggedContent = redactPassage(c.flaggedContent);
       if (c.reasoning) text.reasoning = redactText(c.reasoning);
     }
     return Object.keys(text).length > 0 ? text : null;
@@ -78,6 +79,8 @@ export function recordContent(
   return { ...content, contentSalt, contentDigest: contentDigest(contentSalt, content), checksJson: facts };
 }
 
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
 /**
  * Whether the stored text is what the entry says it is: the recorded text, none
  * because none was recorded, or none because it was erased. Null if it is
@@ -93,7 +96,9 @@ export function contentState(
 
   if (mode === "none") return empty && stored.contentDigest === null && erasedAt === null ? "not-recorded" : null;
   if (mode !== "full" && mode !== "redacted") return null;
-  if (erasedAt !== null) return empty && stored.contentDigest !== null ? "erased" : null;
+  if (erasedAt !== null) {
+    return empty && stored.contentDigest !== null && ISO_TIME.test(String(erasedAt)) ? "erased" : null;
+  }
   if (stored.contentSalt === null) return null;
   return contentDigest(stored.contentSalt, stored) === stored.contentDigest ? "recorded" : null;
 }
@@ -117,6 +122,14 @@ const MIN_FILE_LENGTH = 256;
 function redactText(text: string): string {
   if (text.length >= MIN_FILE_LENGTH && !/[^A-Za-z0-9+/=_\r\n-]/.test(text)) return FILE_CONTENT;
   return redactPii(text.replace(/data:[\w.+/;=-]{0,200};base64,[A-Za-z0-9+/=_%-]+/g, FILE_CONTENT));
+}
+
+/**
+ * A passage is cut out of the text and can end in the middle of a number or an
+ * address, which no pattern recognises then. No digits and no "@" are kept.
+ */
+function redactPassage(passage: string): string {
+  return redactText(passage).split(/(\s+)/).map((word) => (/[\d@]/.test(word) ? "[…]" : word)).join("");
 }
 
 /**
@@ -155,7 +168,7 @@ function redactedOrRemoved(body: string): string {
   try {
     return redactBody(body);
   } catch (err) {
-    logger.error("Could not redact a body; its text is not recorded", { error: String(err) });
+    logger.error("Could not redact a body; its text is not recorded", { error: describeError(err) });
     return "[removed: could not be redacted]";
   }
 }
@@ -205,9 +218,14 @@ export function redactBody(body: string, depth = 0): string {
 
   // The checks look at the body as one text and can see more in it than in its
   // values. What they would still find must not be stored, even if the result
-  // is no longer JSON.
-  const safe = redactPii(out);
-  return checkPii(readableText(safe)).length === 0 ? safe : redactPii(readableText(safe));
+  // is no longer JSON. They read it with one layer of escapes resolved, and
+  // with all of them.
+  let safe = redactPii(out);
+  for (const text of [() => resolveEscapes(safe, 1), () => resolveEscapes(safe)]) {
+    const read = text();
+    if (checkPii(read).length > 0) safe = redactPii(read);
+  }
+  return safe;
 }
 
 const MAX_LABEL_LENGTH = 100;
@@ -244,9 +262,10 @@ export function countErasable(db: Database.Database, selection: ErasureSelection
 }
 
 /**
- * Erase the text of the selected entries for good and return how many there
- * were. The entries stay, with everything that is not text. Works in batches,
- * so that a running proxy keeps answering.
+ * Erase the text of the selected entries and return how many there were. The
+ * entries stay, with everything that is not text. Works in batches, so that a
+ * running proxy keeps answering. The text is off the disk only once
+ * `purgeErased` returns true.
  */
 export async function eraseContent(db: Database.Database, selection: ErasureSelection): Promise<number> {
   const { sql, value } = where(selection);
@@ -264,27 +283,89 @@ export async function eraseContent(db: Database.Database, selection: ErasureSele
     await new Promise((resolve) => setImmediate(resolve));
   }
 
-  // The write-ahead log still holds the pages as they were before.
-  if (erased > 0) db.pragma("wal_checkpoint(TRUNCATE)");
   return erased;
+}
+
+/**
+ * Take erased text out of the files of the database. Until this is done, the
+ * write-ahead log holds the pages as they were, or the database file does. It
+ * cannot be done while another connection is reading: then the result is false,
+ * and it has to be tried again. Waits for `waitMs`, and nothing else runs
+ * meanwhile.
+ */
+export function purgeErased(db: Database.Database, waitMs = 0): boolean {
+  const usual = db.pragma("busy_timeout", { simple: true }) as number;
+  db.pragma(`busy_timeout = ${waitMs}`);
+  try {
+    const [{ busy }] = db.pragma("wal_checkpoint(TRUNCATE)") as Array<{ busy: number }>;
+    return busy === 0;
+  } finally {
+    db.pragma(`busy_timeout = ${usual}`);
+  }
 }
 
 const DAY_MS = 86_400_000;
 const CHECK_INTERVAL_MS = 3_600_000;
+const PURGE_RETRY_MS = 60_000;
 
-/** Erase the text of entries once they are older than `days`: now, and every hour from now on. */
-export function startContentRetention(db: Database.Database, days: number): NodeJS.Timeout {
-  const run = async (): Promise<void> => {
+/**
+ * Erase the text of entries once they are older than `days`: now, and every
+ * hour from now on. Returns a function that ends this.
+ */
+export function startContentRetention(db: Database.Database, days: number): () => void {
+  let onDisk = false;
+  const purge = (): void => {
+    const done = purgeErased(db);
+    if (!done && !onDisk) {
+      logger.warn("Erased text is still in the files of the audit database, because another program is reading it. Trying again every minute.");
+    }
+    if (done && onDisk) logger.info("Erased text is out of the files of the audit database");
+    onDisk = !done;
+  };
+  const guarded = (task: () => void | Promise<void>) => async (): Promise<void> => {
     try {
-      const before = new Date(Date.now() - days * DAY_MS).toISOString();
-      const erased = await eraseContent(db, { before });
-      if (erased > 0) logger.info("Erased the text of old audit entries", { entries: erased, before });
+      await task();
     } catch (err) {
-      logger.error("Could not erase the text of old audit entries", { error: String(err) });
+      logger.error("Could not erase the text of old audit entries", { error: describeError(err) });
     }
   };
+
+  const run = guarded(async () => {
+    const before = new Date(Date.now() - days * DAY_MS).toISOString();
+    const erased = await eraseContent(db, { before });
+    if (erased > 0) logger.info("Erased the text of old audit entries", { entries: erased, before });
+    // Also when there was nothing to erase: an earlier run can have been cut short.
+    purge();
+  });
   void run();
-  const timer = setInterval(() => void run(), CHECK_INTERVAL_MS);
-  timer.unref();
-  return timer;
+  const timers = [
+    setInterval(run, CHECK_INTERVAL_MS),
+    setInterval(guarded(() => { if (onDisk) purge(); }), PURGE_RETRY_MS),
+  ];
+  for (const timer of timers) timer.unref();
+  return () => timers.forEach(clearInterval);
+}
+
+export interface FoundEntry {
+  id: string;
+  timestamp: string;
+}
+
+/**
+ * The entries whose recorded text contains `wanted`, in capital or small
+ * letters. A search in the database itself would miss text that a client sent
+ * with escapes: `Müller` can be stored as `M\u00fcller`.
+ */
+export function* findText(db: Database.Database, wanted: string): Generator<FoundEntry> {
+  const plain = (text: string): string => text.normalize("NFC").toLowerCase();
+  const target = plain(wanted);
+  const rows = db.prepare(`
+    SELECT id, timestamp, model, request_body, response_body, check_texts, checks_json FROM audit_entries ORDER BY sequence
+  `).iterate() as Iterable<FoundEntry & Record<string, string | null>>;
+  for (const row of rows) {
+    const texts = [row.model, row.request_body, row.response_body, row.check_texts, row.checks_json].filter((t) => t !== null);
+    if (texts.some((text) => readings(text).some((r) => plain(r).includes(target)))) {
+      yield { id: row.id, timestamp: row.timestamp };
+    }
+  }
 }

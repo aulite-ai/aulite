@@ -1,5 +1,7 @@
 import type { CheckResult } from "../types.js";
 import { scoreToLevel } from "../types.js";
+import { wellFormed } from "../text.js";
+import { describeError } from "../../utils/errors.js";
 import { ANTHROPIC_API_VERSION } from "../../proxy/provider.js";
 import { logger } from "../../utils/logger.js";
 
@@ -42,15 +44,13 @@ const JUDGED_TEXT_LIMIT = 4000;
  */
 const CONTENT_DEPENDENT_STATUS: ReadonlySet<number> = new Set([400, 413, 422]);
 
-const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
-
 /**
  * The part of the interaction sent to the judge. Cutting a string can split a
  * surrogate pair, and half a pair is not valid Unicode: an API may reject the
  * whole request for it. Any lone surrogate is replaced, wherever it came from.
  */
 export function judgedText(text: string): string {
-  return text.slice(0, JUDGED_TEXT_LIMIT).replace(LONE_SURROGATE, "\ufffd");
+  return wellFormed(text.slice(0, JUDGED_TEXT_LIMIT));
 }
 
 /** One part of a reference: an act by name or number, or a provision of one. */
@@ -61,21 +61,35 @@ const REFERENCE_PART = new RegExp(
     String.raw`\bECHR\b`,
     String.raw`\b(?:EU\s)?Charter(?:\sof\sFundamental\sRights)?\b`,
     String.raw`\b(?:Council\s)?(?:Directive|Dir\.|Regulation|Reg\.)\s(?:\((?:EU|EC|EEC)\)\s)?(?:No\s)?\d{1,4}/\d{1,4}(?!\d)(?:/(?:EU|EC|EEC)\b)?`,
-    String.raw`\b(?:Articles?|Arts?\.?|Recitals?)\s?\d{1,3}(?![\d/])[a-z]{0,2}\b(?:\((?:\d{1,2}[a-z]?|[a-z]{1,2}|[ivx]{1,5})\)){0,4}`,
+    String.raw`\b(?:Articles?|Arts?\.?|Recitals?)\s?(?:1[0-7]\d|180|[1-9]\d?)(?![\d/])[a-z]{0,2}\b(?:\((?:\d{1,2}[a-z]?|[a-z]{1,2}|[ivx]{1,5})\)){0,4}`,
     String.raw`\bAnnex\s[IVX]{1,5}\b(?:,?\spoint\s\d{1,2}(?!\d)(?:\([a-z]\))?)?`,
   ].join("|"),
   "gi",
 );
 const MAX_REFERENCE_PARTS = 8;
 
+/** The directives and regulations the prompts and rules refer to, and those next to them. */
+const KNOWN_ACTS: ReadonlySet<string> = new Set([
+  "92/85", "95/46", "2000/43", "2000/78", "2002/58", "2004/113", "2006/54", "2008/48", "2010/41", "2011/93",
+  "2014/17", "2015/2366", "2016/97", "2016/679", "2016/680", "2016/794", "2017/745", "2017/746", "2018/1725",
+  "2019/1152", "2019/1158", "2022/2065", "2022/2554", "2022/2555", "2022/2557", "2023/970", "2023/1230",
+  "2023/2225", "2024/1346", "2024/1347", "2024/1348", "2024/1689", "2024/2831", "2026/1744",
+]);
+
 /**
  * The reference to a provision in what the judge named, or "" if there is none.
  * References stay in the audit log for good, while the judged text can steer
  * the model to write anything into them: only what has the form of a reference
- * is taken.
+ * is taken, and an act only if its number is a known one.
  */
 function provisionIn(named: string): string {
-  return (named.match(REFERENCE_PART) ?? []).slice(0, MAX_REFERENCE_PARTS).join(" ");
+  const parts = (named.match(REFERENCE_PART) ?? []).slice(0, MAX_REFERENCE_PARTS);
+  return parts
+    .map((part) => {
+      const act = /\d+\/\d+/.exec(part)?.[0];
+      return act === undefined || KNOWN_ACTS.has(act) ? part : "another act";
+    })
+    .join(" ");
 }
 
 /** A score written as a plain decimal string, e.g. "8" or "7.5". */
@@ -183,7 +197,7 @@ export async function checkLlmJudge(
     if (isTimeout(err)) {
       return unavailable(tooSlow);
     }
-    return unavailable("the judge API could not be reached", { error: String(err) });
+    return unavailable("the judge API could not be reached", { error: describeError(err) });
   }
 
   if (CONTENT_DEPENDENT_STATUS.has(response.status)) {
@@ -245,7 +259,7 @@ export async function checkLlmJudge(
   } catch (err) {
     // Nothing above is expected to throw. If it does, the reply was read and
     // could not be turned into a verdict, which is what "unusable" records.
-    logger.error("LLM Judge failed", { error: String(err) });
+    logger.error("LLM Judge failed", { error: describeError(err) });
     return unusable("the reply could not be processed");
   }
 }

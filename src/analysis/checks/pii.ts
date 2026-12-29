@@ -1,5 +1,6 @@
 import type { CheckResult } from "../types.js";
 import { scoreToLevel } from "../types.js";
+import { findIn } from "../text.js";
 
 interface PiiPattern {
   name: string;
@@ -54,7 +55,8 @@ const PII_PATTERNS: PiiPattern[] = [
   },
   {
     name: "email address",
-    pattern: /(?<![a-zA-Z0-9._%+-])[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g,
+    // Also with letters outside ASCII, and one after another in a link (`a@x.eu%2Cb@y.eu`).
+    pattern: /(?:(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+|(?<=%[0-9A-Fa-f]{2})[\p{L}\p{N}._+-]{1,64})@[\p{L}\p{N}.-]+\.\p{L}{2,}/gu,
     score: 7,
     articleRef: "GDPR Art. 5(1)(c), Art. 25",
   },
@@ -153,14 +155,15 @@ export function redactPii(text: string): string {
   return text;
 }
 
-export function checkPii(text: string): CheckResult[] {
+/** `text` is one text, or several readings of the same text (see `readings`). */
+export function checkPii(text: string | string[]): CheckResult[] {
   const results: CheckResult[] = [];
-  let rest = text;
+  let rest = [text].flat();
 
   for (const { name, pattern, score, articleRef } of PII_PATTERNS) {
-    const matches = rest.match(pattern);
+    const matches = findIn(rest, pattern)?.matches;
     if (!matches) continue;
-    rest = rest.replace(pattern, "\n");
+    rest = rest.map((r) => r.replace(pattern, "\n"));
 
     results.push({
       check: "pii",

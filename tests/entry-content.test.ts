@@ -1,15 +1,16 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import type Database from "better-sqlite3";
+import Database from "better-sqlite3";
 import { mkdtempSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initDatabase } from "../src/logging/schema.js";
 import { AuditLog } from "../src/logging/audit-log.js";
-import { countErasable, eraseContent, redactBody, startContentRetention } from "../src/logging/entry-content.js";
-import { getContentUsage, getIncidents, getTopCategories } from "../src/reporting/stats.js";
+import { countErasable, eraseContent, findText, purgeErased, redactBody, startContentRetention } from "../src/logging/entry-content.js";
+import { getContentUsage, getIncidents, getTopArticleViolations, getTopCategories } from "../src/reporting/stats.js";
 import { createServer } from "../src/proxy/server.js";
 import { checkPii } from "../src/analysis/checks/pii.js";
-import { readableText } from "../src/analysis/text.js";
+import { readings } from "../src/analysis/text.js";
+import { hashAuditEntry } from "../src/utils/hash.js";
 import type { AuliteConfig, LogContentMode } from "../src/config/types.js";
 import samples from "./fixtures/personal-data.json" with { type: "json" };
 
@@ -159,6 +160,7 @@ describe("Erasing the text of an entry", () => {
     expect(onDisk()).toContain(EMAIL);
 
     expect(await eraseContent(db, { id: before.id as string })).toBe(1);
+    expect(purgeErased(db)).toBe(true);
 
     for (const text of [EMAIL, PHRASE, VERDICT, before.content_salt as string]) expect(onDisk()).not.toContain(text);
     expect(row()).toMatchObject({
@@ -170,6 +172,58 @@ describe("Erasing the text of an entry", () => {
 
     log.append(entry);
     expect(log.verify()).toEqual({ valid: true, entriesChecked: 3, contentErased: 1 });
+  });
+
+  it("says when another program keeps the erased text on the disk, and finishes later", async () => {
+    appendIn("full");
+    const reader = new Database(dbPath, { readonly: true });
+    const reading = reader.prepare("SELECT id FROM audit_entries").iterate();
+    reading.next();
+
+    const start = performance.now();
+    await eraseContent(db, { before: "2100-01-01" });
+    expect(purgeErased(db)).toBe(false);
+    // The proxy cannot answer while this waits.
+    expect(performance.now() - start).toBeLessThan(1000);
+    expect(onDisk()).toContain(EMAIL);
+
+    reading.return!();
+    reader.close();
+    expect(await eraseContent(db, { before: "2100-01-01" })).toBe(0);
+    expect(purgeErased(db)).toBe(true);
+    expect(onDisk()).not.toContain(EMAIL);
+  });
+
+  it("keeps trying to take erased text off the disk while the proxy runs", async () => {
+    appendIn("full");
+    const reader = new Database(dbPath, { readonly: true });
+    const reading = reader.prepare("SELECT id FROM audit_entries").iterate();
+    reading.next();
+    vi.useFakeTimers({ now: Date.now() + 10 * 86_400_000 });
+    const stop = startContentRetention(db, 1);
+    try {
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(row().request_body).toBe("");
+      expect(onDisk()).toContain(EMAIL);
+
+      reading.return!();
+      reader.close();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(onDisk()).not.toContain(EMAIL);
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it("finds the entries that contain a text, however it was sent", () => {
+    log.append({ ...entry, requestBody: '{"c":"Frau M\\u00fcller"}', responseBody: null, checksJson: "[]" });
+    log.append({ ...entry, requestBody: "{}", responseBody: '{"c":"FRAU MÜLLER"}', checksJson: "[]" });
+    log.append({ ...entry, requestBody: "{}", responseBody: null, checksJson: JSON.stringify([{ ...checks[2], reasoning: "Frau Mu\u0308ller" }]) });
+    log.append({ ...entry, requestBody: "{}", responseBody: "\u0000 frau müller", checksJson: "[]" });
+    log.append({ ...entry, requestBody: "Müller", responseBody: "Frau", checksJson: "[]" });
+    expect([...findText(db, "Frau Müller")].map((e) => e.id)).toEqual([1, 2, 3, 4].map((n) => row(n).id));
+    expect([...findText(db, "Meier")]).toEqual([]);
   });
 
   it("does not let an erased entry be given another text", async () => {
@@ -214,11 +268,11 @@ describe("Erasing the text of an entry", () => {
       appendIn("full");
 
       vi.setSystemTime(new Date("2026-01-31T11:59:00Z"));
-      clearInterval(startContentRetention(db, 30));
+      startContentRetention(db, 30)();
       expect(row(1).content_erased_at).toBeNull();
 
       vi.setSystemTime(new Date("2026-01-31T12:01:00Z"));
-      clearInterval(startContentRetention(db, 30));
+      startContentRetention(db, 30)();
       expect(row(1).content_erased_at).toBe("2026-01-31T12:01:00.000Z");
       expect(row(2).content_erased_at).toBeNull();
     } finally {
@@ -278,7 +332,7 @@ describe("Redacting a body", () => {
       const redacted = redactBody(body);
       expect(redacted, body).not.toContain(value);
       expect(checkPii(redacted), redacted).toEqual([]);
-      expect(checkPii(readableText(redacted)), redacted).toEqual([]);
+      expect(checkPii(readings(redacted)), redacted).toEqual([]);
       expect(() => JSON.parse(redacted), redacted).not.toThrow();
     }
   });
@@ -337,6 +391,88 @@ describe("Redacting a body", () => {
   });
 });
 
+describe("What an entry holds for good", () => {
+  it.each([
+    "gpt-4o-mini", "claude-opus-5-6", "ft:gpt-4o-mini-2024-07-18:acme::a1b2c3", "accounts/fireworks/models/llama-v3p1-8b",
+    "anthropic.claude-3-5-sonnet-20240620-v1:0", "@cf/meta/llama-3.1-8b-instruct", "llama3.1:8b", "o3",
+  ])("records the model name %s", (model) => {
+    log.append({ ...entry, model });
+    expect(row().model).toBe(model);
+  });
+
+  it.each([
+    "Application of Jane Doe, ill since 2024", EMAIL, "DE89370400440532013000", "", " ", "x".repeat(129), "a\nb", "\ud800",
+  ])("does not record %j as a model name", (model) => {
+    log.append({ ...entry, model });
+    expect(row().model).toBe("[not a model name]");
+    expect(log.verify().valid).toBe(true);
+  });
+
+  it("verifies entries with text that UTF-8 cannot express", () => {
+    for (const mode of ["full", "redacted", "none"] as const) {
+      log.setContentMode(mode);
+      log.append({
+        ...entry, requestBody: "a \ud83d b", responseBody: "\udc00", clientId: "\ud800", metadata: "\udfff",
+        checksJson: JSON.stringify([{ ...checks[1], flaggedContent: "cut \ud83d" }, { ...checks[2], reasoning: "\ud800" }]),
+      });
+    }
+    expect(log.verify()).toEqual({ valid: true, entriesChecked: 3 });
+    expect(row().request_body).toBe("a \ufffd b");
+  });
+
+  it.each(["checks_json", "model", "provider", "request_body", "check_texts", "content_erased_at", "risk_level", "domains"])(
+    "reports an entry as broken whose %s is not text but bytes", (column) => {
+      appendIn("full");
+      db.prepare(`UPDATE audit_entries SET ${column} = x'00ff'`).run();
+      expect(log.verify()).toMatchObject({ valid: false, brokenAt: 1 });
+    });
+
+  it("does not hash all bytes alike, also when the entry was prepared for it", () => {
+    appendIn("full");
+    const original = row();
+    db.prepare("UPDATE audit_entries SET checks_json = CAST(checks_json AS BLOB)").run();
+    const e = row();
+    // The hash as a writer would compute it who wants to exchange the bytes later.
+    const covered: Record<string, unknown> = {
+      id: e.id, sequence: e.sequence, timestamp: e.timestamp, prevHash: e.prev_hash, provider: e.provider, model: e.model,
+      riskScore: e.risk_score, riskLevel: e.risk_level, actionTaken: e.action_taken, checksJson: e.checks_json,
+      hashVersion: e.hash_version, domains: e.domains, clientId: e.client_id, metadata: e.metadata, subscriber: e.subscriber,
+      contentMode: e.content_mode, contentDigest: e.content_digest,
+    };
+    expect(hashAuditEntry({ ...covered, checksJson: original.checks_json })).toBe(e.entry_hash);
+    db.prepare("UPDATE audit_entries SET entry_hash = ?").run(hashAuditEntry(covered));
+    expect(log.verify()).toMatchObject({ valid: false, brokenAt: 1 });
+  });
+
+  it("cannot be marked as erased with anything but a time", async () => {
+    appendIn("full");
+    await eraseContent(db, { before: "2100-01-01" });
+    db.prepare("UPDATE audit_entries SET content_erased_at = 'by order of the court'").run();
+    expect(log.verify()).toMatchObject({ valid: false, brokenAt: 1 });
+  });
+
+  it("counts detections from the entries, which the hash covers", () => {
+    appendIn("none");
+    db.exec("CREATE TABLE IF NOT EXISTS check_details (audit_entry_id TEXT, category TEXT, risk_score REAL, article_ref TEXT)");
+    db.prepare("INSERT INTO check_details VALUES (?, 'planted', 9, 'Art. 5')").run(row().id);
+    expect(getTopCategories(db, ALL)).toEqual([
+      { category: "llm-judge", count: 1, avgScore: 9, maxScore: 9, articleRef: "Dir. 2000/78/EC" },
+      { category: "pii", count: 1, avgScore: 7, maxScore: 7, articleRef: "GDPR Art. 5(1)(c)" },
+      { category: "proxy_age", count: 1, avgScore: 8, maxScore: 8, articleRef: "Dir. 2000/78/EC" },
+    ]);
+    expect(getTopArticleViolations(db, ALL)).toEqual([
+      { articleRef: "Dir. 2000/78/EC", count: 2, avgScore: 8.5 },
+      { articleRef: "GDPR Art. 5(1)(c)", count: 1, avgScore: 7 },
+    ]);
+  });
+
+  it("keeps no cut-off number or address in a quoted passage in redacted mode", () => {
+    log.setContentMode("redacted");
+    log.append({ ...entry, checksJson: JSON.stringify([{ ...checks[1], flaggedContent: "4111 1111 11 is too old at 58, ask jane.doe@appl" }]) });
+    expect(JSON.parse(row().check_texts as string)[0].flaggedContent).toBe("[…] […] […] is too old at […] ask […]");
+  });
+});
+
 describe("Through the proxy", () => {
   /** The judge answers with a verdict that quotes the interaction, also where it should name an article. */
   function config(content: LogContentMode, mode: "advisory" | "enforcing"): AuliteConfig {
@@ -356,6 +492,18 @@ describe("Through the proxy", () => {
         : `Write to ${EMAIL}: ${PHRASE}`;
       return new Response(JSON.stringify({ id: "x", model: "m", content: [{ type: "text", text }], usage: { input_tokens: 1, output_tokens: 1 } }), { status: isJudge ? 200 : status });
     }));
+  }
+
+  /** Run something and collect what it writes to the server log. */
+  async function capture<T>(run: () => T | Promise<T>): Promise<{ result: T; written: string }> {
+    const written: string[] = [];
+    const spies = [process.stdout, process.stderr].map((stream) =>
+      vi.spyOn(stream, "write").mockImplementation((chunk) => { written.push(String(chunk)); return true; }));
+    try {
+      return { result: await run(), written: written.join("") };
+    } finally {
+      spies.forEach((s) => s.mockRestore());
+    }
   }
 
   const request = {
@@ -406,18 +554,47 @@ describe("Through the proxy", () => {
       new Response(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: `Cannot process: Reject ${EMAIL}` } }), { status: 400 })));
     const cfg = config("none", "advisory");
     cfg.analysis.llmJudge.enabled = false;
-    const written: string[] = [];
-    const spies = [process.stdout, process.stderr].map((stream) =>
-      vi.spyOn(stream, "write").mockImplementation((chunk) => { written.push(String(chunk)); return true; }));
-    try {
-      const res = await createServer(cfg, log).request("/v1/chat/completions", { ...request, body });
-      expect(res.status).toBe(502);
-    } finally {
-      spies.forEach((s) => s.mockRestore());
-    }
-    expect(written.join("")).toContain("Upstream error 400 (invalid_request_error)");
-    expect(written.join("")).not.toMatch(/jane|applicant/);
+    const { result: res, written } = await capture(() => createServer(cfg, log).request("/v1/chat/completions", { ...request, body }));
+    expect(res.status).toBe(502);
+    expect(written).toContain("Upstream error 400 (invalid_request_error)");
+    expect(written).not.toMatch(/jane|applicant/);
     expect(onDisk()).not.toContain("applicant");
+  });
+
+  it.each([
+    ["JSON encoded twice", JSON.stringify(JSON.stringify({ model: "m", messages: [{ role: "user", content: `Reject ${EMAIL}` }] }))],
+    ["a list", JSON.stringify([EMAIL])],
+    ["null", "null"],
+    ["no JSON", `Reject ${EMAIL}`],
+    ["nothing", ""],
+  ])("refuses a body that is %s, records it and writes none of it to the server log", async (_name, body) => {
+    const upstream = vi.fn();
+    vi.stubGlobal("fetch", upstream);
+    const { result: res, written } = await capture(() =>
+      createServer(config("none", "advisory"), log).request("/v1/chat/completions", { ...request, body }));
+    expect(res.status).toBe(400);
+    expect(upstream).not.toHaveBeenCalled();
+    expect(written).not.toMatch(/jane|applicant/);
+    expect(row()).toMatchObject({ action_taken: "error", request_body: "" });
+    expect(onDisk()).not.toContain("applicant");
+    expect(log.verify()).toEqual({ valid: true, entriesChecked: 1 });
+  });
+
+  it.each([
+    { messages: EMAIL }, { messages: [null, EMAIL] }, { model: { name: EMAIL } }, { model: 0 }, { model: false }, { model: "\ud800" },
+    { model: `for ${EMAIL}` }, { stream: true, messages: { a: EMAIL } }, { stream: true, model: [EMAIL] },
+  ])("keeps the chain intact and the logs free of text on %j", async (fields) => {
+    stubUpstream();
+    const cfg = config("none", "advisory");
+    cfg.analysis.llmJudge.enabled = false;
+    const app = createServer(cfg, log);
+    const { written } = await capture(async () => {
+      await (await app.request("/v1/chat/completions", { ...request, body: JSON.stringify({ messages: [], ...fields }) })).text();
+      await vi.waitFor(() => expect(log.getStats().total).toBe(1));
+    });
+    expect(written).not.toMatch(/jane|applicant/);
+    expect(onDisk()).not.toContain("applicant");
+    expect(log.verify()).toEqual({ valid: true, entriesChecked: 1 });
   });
 
   it("removes the address everywhere in redacted mode", async () => {

@@ -66,6 +66,8 @@ Rule format in `rules.yml`:
   articleRef: "Relevant Article Reference"
 ```
 
+Patterns are JavaScript regular expressions. Capital and small letters are the same, and `.` also matches a line break. The patterns run on every request before it is forwarded, so bound what repeats: write `.{0,200}` instead of `.*`, and never put a repetition inside another one, as in `(\w+\s*)*`. One such pattern can take minutes on a single request.
+
 Then add the domain to your config:
 ```yaml
 analysis:

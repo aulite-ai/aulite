@@ -56,11 +56,20 @@ function interpolateEnvVars(obj: unknown): unknown {
   return obj;
 }
 
+const LOGGING_KEYS: ReadonlySet<string> = new Set(["database", "content", "contentRetentionDays", "retentionDays"]);
+
 /**
  * Stops startup on a value that cannot be followed. Both settings say what must
  * not be kept, so a typing error has to be noticed before anything is recorded.
  */
 function checkLoggingConfig(logging: AuliteConfig["logging"]): void {
+  if (typeof logging !== "object" || logging === null) {
+    throw new Error("The logging section is empty. Fill it in or take it out.");
+  }
+  const unknown = Object.keys(logging).filter((key) => !LOGGING_KEYS.has(key));
+  if (unknown.length > 0) {
+    throw new Error(`Unknown setting in the logging section: ${unknown.join(", ")}. Known are ${[...LOGGING_KEYS].join(", ")}.`);
+  }
   if (!LOG_CONTENT_MODES.includes(logging.content!)) {
     throw new Error(`logging.content must be one of ${LOG_CONTENT_MODES.join(", ")}; found "${logging.content}"`);
   }

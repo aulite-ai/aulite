@@ -1,13 +1,15 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { HTTPException } from "hono/http-exception";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { existsSync } from "node:fs";
 import { resolve, dirname as pathDirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { timingSafeEqual, createHash } from "node:crypto";
 import type { AuliteConfig } from "../config/types.js";
-import type { AuditLog } from "../logging/audit-log.js";
+import type { AuditEntry, AuditLog } from "../logging/audit-log.js";
 import { forwardRequest } from "./forwarder.js";
+import { parseRequest } from "./provider.js";
 import { forwardStreamingRequest } from "./stream.js";
 import { runPipeline } from "../analysis/pipeline.js";
 import {
@@ -22,6 +24,7 @@ import { generateAuditReport } from "../reporting/audit-report.js";
 import { generateFriaReport } from "../reporting/fria-report.js";
 import { generateIncidentReport } from "../reporting/incident-report.js";
 import { generateMonitoringReport } from "../reporting/monitoring-report.js";
+import { describeError } from "../utils/errors.js";
 import { logger, logRequest } from "../utils/logger.js";
 
 const __serverDir = pathDirname(fileURLToPath(import.meta.url));
@@ -97,6 +100,62 @@ export function createServer(
       domains,
     });
   }
+
+  /**
+   * Entries of streamed answers that could not be written when the answer was
+   * complete. The client has the answer then, so the entry must not be lost: no
+   * further request is forwarded until these are in the log.
+   */
+  const unwritten: AuditEntry[] = [];
+
+  function writeUnwritten(): void {
+    while (unwritten.length > 0) {
+      const entry = unwritten[0];
+      try {
+        auditLog.append(entry);
+      } catch (err) {
+        const code = String((err as { code?: unknown }).code);
+        if (code.startsWith("SQLITE_") && code !== "SQLITE_TOOBIG") throw err;
+        // The database is there and it is this entry that cannot be written. Its facts can.
+        logger.error("Could not write the text of a delivered answer to the audit log", { error: describeError(err) });
+        const checks = (JSON.parse(entry.checksJson ?? "[]") as CheckResult[])
+          .map(({ flaggedContent: _quote, reasoning: _reasoning, ...facts }) => facts);
+        auditLog.append({
+          ...entry,
+          requestBody: "",
+          responseBody: null,
+          checksJson: JSON.stringify(checks),
+          metadata: JSON.stringify({ ...JSON.parse(entry.metadata ?? "{}"), textNotWritten: true }),
+        });
+      }
+      unwritten.shift();
+    }
+  }
+
+  function recordDeliveredAnswer(entry: AuditEntry): void {
+    if (unwritten.length === 0) {
+      try {
+        auditLog.append(entry);
+        return;
+      } catch {
+        // Tried again below, and before the next request.
+      }
+    }
+    unwritten.push({ ...entry, metadata: JSON.stringify({ ...JSON.parse(entry.metadata ?? "{}"), answeredAt: new Date().toISOString() }) });
+    try {
+      writeUnwritten();
+    } catch (err) {
+      logger.error("The audit log cannot be written. No request is forwarded until it can.", {
+        error: describeError(err), unwrittenEntries: unwritten.length,
+      });
+    }
+  }
+
+  app.onError((err, c) => {
+    if (err instanceof HTTPException) return err.getResponse();
+    logger.error("Request failed", { error: describeError(err) });
+    return c.json({ error: { message: "Internal error", type: "internal_error" } }, 500);
+  });
 
   app.use("*", bodyLimit({ maxSize: 10 * 1024 * 1024 }));
 
@@ -175,6 +234,7 @@ export function createServer(
       // The status only: this endpoint needs no key, and the name of the organisation is not public.
       subscriberCertificate: certificateAt(certificate, new Date()).status,
       auditEntries: stats.total,
+      unwrittenEntries: unwritten.length,
       logContent,
       contentRetentionDays: config.logging.contentRetentionDays ?? null,
       auth: !!config.auth?.apiKeys?.length,
@@ -191,8 +251,18 @@ export function createServer(
     const startTime = performance.now();
     const requestBody = await c.req.text();
 
-    let isStreaming = false;
-    try { isStreaming = JSON.parse(requestBody).stream === true; } catch { /* non-JSON */ }
+    try {
+      writeUnwritten();
+    } catch {
+      return c.json({ error: { message: "The audit log cannot be written; no request is forwarded", type: "audit_unavailable" } }, 503);
+    }
+
+    const request = parseRequest(requestBody);
+    if (!request) {
+      appendAuditError(requestBody);
+      return c.json({ error: { message: "The request body must be a JSON object", type: "invalid_request_error" } }, 400);
+    }
+    const isStreaming = request.stream === true;
 
     const preAnalysis = await runPipeline(requestBody, null, config);
 
@@ -232,13 +302,26 @@ export function createServer(
         const { stream, provider, model, contentPromise } = await forwardStreamingRequest(requestBody, c.req.raw.headers, config);
 
         contentPromise.then(async (responseText) => {
-          const postAnalysis = await runPipeline(requestBody, responseText, config);
+          const postAnalysis = await runPipeline(requestBody, responseText, config).catch((err: unknown) => {
+            logger.error("Could not analyse a streamed answer", { error: describeError(err) });
+            return null;
+          });
+          if (!postAnalysis) {
+            recordDeliveredAnswer({
+              requestBody, responseBody: responseText, provider, model,
+              riskScore: preAnalysis.overallScore, riskLevel: preAnalysis.overallLevel, actionTaken: preAnalysis.action,
+              checksJson: JSON.stringify(preAnalysis.checks), domains,
+              metadata: JSON.stringify({ answerNotAnalysed: true }),
+            });
+            return;
+          }
+
           const finalScore = Math.max(preAnalysis.overallScore, postAnalysis.overallScore);
           const finalChecks = mergeChecks(preAnalysis.checks, postAnalysis.checks);
           const finalLevel = scoreToLevel(finalScore);
           const finalAction = resolveAction(preAnalysis.action, postAnalysis.action);
 
-          auditLog.append({
+          recordDeliveredAnswer({
             requestBody, responseBody: responseText, provider, model,
             riskScore: finalScore, riskLevel: finalLevel, actionTaken: finalAction,
             checksJson: JSON.stringify(finalChecks), domains,
@@ -249,13 +332,13 @@ export function createServer(
             elapsed: `${(performance.now() - startTime).toFixed(0)}ms`,
             score: finalScore, level: finalLevel, action: finalAction, checks: finalChecks.length,
           });
-        }).catch((err) => logger.error("Async audit failed", { error: String(err) }));
+        }).catch((err) => logger.error("Async audit failed", { error: describeError(err) }));
 
         return new Response(stream, {
           headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "keep-alive" },
         });
       } catch (err) {
-        logger.error("Streaming proxy error", { error: String(err) });
+        logger.error("Streaming proxy error", { error: describeError(err) });
         appendAuditError(requestBody);
         return c.json({ error: { message: "Proxy error", type: "proxy_error" } }, 502);
       }
@@ -284,7 +367,7 @@ export function createServer(
 
       return c.body(responseBody, statusCode as 200, { "Content-Type": "application/json" });
     } catch (err) {
-      logger.error("Proxy error", { error: String(err) });
+      logger.error("Proxy error", { error: describeError(err) });
       appendAuditError(requestBody);
       return c.json({ error: { message: "Proxy error", type: "proxy_error" } }, 502);
     }

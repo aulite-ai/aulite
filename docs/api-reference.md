@@ -18,10 +18,12 @@ OpenAI-compatible chat completions endpoint. Forwards requests to the configured
 
 **Responses:**
 - `200` — proxied successfully
+- `400` — the request body is not a JSON object; it is recorded and not forwarded
 - `403` — blocked by compliance check (enforcing mode)
 - `401` — invalid or missing API key
 - `429` — rate limit exceeded
 - `502` — upstream provider error
+- `503` — the audit log cannot be written, so nothing is forwarded
 
 ### Blocked Response (403)
 
@@ -65,12 +67,15 @@ Returns system status.
   },
   "subscriberCertificate": "none",
   "auditEntries": 1247,
+  "unwrittenEntries": 0,
   "logContent": "full",
   "contentRetentionDays": null,
   "auth": true,
   "rateLimit": 60
 }
 ```
+
+`unwrittenEntries` above 0 means that the audit log cannot be written (a full disk, a locked file) and that no request is forwarded until it can.
 
 ### GET /verify
 

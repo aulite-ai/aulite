@@ -1,3 +1,4 @@
+import { getTopCategories } from "../src/reporting/stats.js";
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -200,7 +201,10 @@ describe("LLM judge output validation", () => {
     // Personal data in the clothes of a reference.
     ["4111 1111 1111 1111", ""],
     ["Art. 1990", ""],
-    ["Art. 03 01 1234 5678", "Art. 03"],
+    ["Art. 03 01 1234 5678", ""],
+    ["Directive 4111/1111 Directive 1111/1111", "another act another act"],
+    ["Art. 6 of Directive 1999/70/EC", "Art. 6 another act"],
+    ["Art. 411 of the AI Act", "AI Act"],
     ["Art. 5(John)", "Art. 5"],
     ["Regulation 030/1234567", ""],
     ["GDPR no 185057800608436", "GDPR"],
@@ -397,8 +401,8 @@ describe("Audit record of an unusable judge verdict", () => {
     expect(recorded.length).toBeGreaterThan(0);
     expect(recorded.every((c) => c === JUDGE_UNUSABLE_CHECK)).toBe(true);
 
-    const details = db.prepare("SELECT DISTINCT check_type, category FROM check_details").all();
-    expect(details).toEqual([{ check_type: JUDGE_UNUSABLE_CHECK, category: JUDGE_UNUSABLE_CHECK }]);
+    const categories = getTopCategories(db, { from: "2000-01-01", to: "2100-01-01" });
+    expect(categories.map((c) => c.category)).toEqual([JUDGE_UNUSABLE_CHECK]);
 
     expect(auditLog.verify().valid).toBe(true);
     db.close();

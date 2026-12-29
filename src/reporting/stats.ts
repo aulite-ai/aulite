@@ -95,19 +95,38 @@ export function getOverviewStats(db: Database.Database, range: DateRange): Overv
   };
 }
 
+/**
+ * The checks of the entries of a period, one row each. They are read from the
+ * entries, where the hash covers them. Versions before 0.7 also wrote them to a
+ * table of their own, `check_details`, which nothing protects.
+ */
+const CHECKS = `
+  SELECT
+    CASE WHEN details LIKE '[_%]%' THEN substr(details, 2, instr(details, ']') - 2) ELSE name END as category,
+    score,
+    articleRef
+  FROM (
+    SELECT
+      json_extract(item.value, '$.check') as name,
+      json_extract(item.value, '$.details') as details,
+      json_extract(item.value, '$.riskScore') as score,
+      json_extract(item.value, '$.articleRef') as articleRef
+    FROM audit_entries, json_each(CASE WHEN json_valid(checks_json) THEN checks_json ELSE '[]' END) as item
+    WHERE timestamp >= @from AND timestamp <= @to AND checks_json <> '[]'
+  )
+`;
+
 export function getTopCategories(db: Database.Database, range: DateRange, limit = 20): CategoryStat[] {
   return db.prepare(`
     SELECT
-      cd.category,
+      category,
       COUNT(*) as count,
-      ROUND(AVG(cd.risk_score), 2) as avgScore,
-      MAX(cd.risk_score) as maxScore,
-      cd.article_ref as articleRef
-    FROM check_details cd
-    JOIN audit_entries ae ON cd.audit_entry_id = ae.id
-    WHERE ae.timestamp >= @from AND ae.timestamp <= @to
-    GROUP BY cd.category
-    ORDER BY count DESC
+      ROUND(AVG(score), 2) as avgScore,
+      MAX(score) as maxScore,
+      articleRef
+    FROM (${CHECKS})
+    GROUP BY category
+    ORDER BY count DESC, category
     LIMIT @limit
   `).all({ from: range.from, to: range.to, limit }) as CategoryStat[];
 }
@@ -145,15 +164,13 @@ export function getProviderStats(db: Database.Database, range: DateRange): Provi
 export function getTopArticleViolations(db: Database.Database, range: DateRange, limit = 15): Array<{ articleRef: string; count: number; avgScore: number }> {
   return db.prepare(`
     SELECT
-      cd.article_ref as articleRef,
+      articleRef,
       COUNT(*) as count,
-      ROUND(AVG(cd.risk_score), 2) as avgScore
-    FROM check_details cd
-    JOIN audit_entries ae ON cd.audit_entry_id = ae.id
-    WHERE ae.timestamp >= @from AND ae.timestamp <= @to
-      AND cd.article_ref IS NOT NULL
-    GROUP BY cd.article_ref
-    ORDER BY count DESC
+      ROUND(AVG(score), 2) as avgScore
+    FROM (${CHECKS})
+    WHERE articleRef <> ''
+    GROUP BY articleRef
+    ORDER BY count DESC, articleRef
     LIMIT @limit
   `).all({ from: range.from, to: range.to, limit }) as Array<{ articleRef: string; count: number; avgScore: number }>;
 }

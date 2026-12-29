@@ -3,6 +3,8 @@ import { v4 as uuidv4 } from "uuid";
 import { hashAuditEntry } from "../utils/hash.js";
 import { logger } from "../utils/logger.js";
 import type { CheckResult } from "../analysis/types.js";
+import { checkPii } from "../analysis/checks/pii.js";
+import { wellFormed } from "../analysis/text.js";
 import { LOG_CONTENT_MODES, type LogContentMode } from "../config/types.js";
 import { contentState, recordContent, type StoredContent } from "./entry-content.js";
 
@@ -35,6 +37,27 @@ export interface AuditEntry {
  */
 export const ENTRY_HASH_VERSION = 3;
 
+/** Names of models as providers write them, such as `ft:gpt-4o:acme::a1` or `@cf/meta/llama-3.1-8b`. */
+const MODEL_NAME = /^@?[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
+
+/**
+ * The model name as an entry records it. The entry hash covers it, so it stays
+ * for good, while a client can write anything into it: text is not recorded.
+ */
+export function recordedModel(model: string | null): string | null {
+  if (model === null) return null;
+  return MODEL_NAME.test(model) && checkPii(model).length === 0 ? model : "[not a model name]";
+}
+
+/**
+ * Whether a value is hashed as what it is. SQLite can also hold bytes, which
+ * would all be hashed alike, and numbers that JSON has no form for. No version
+ * wrote either of them.
+ */
+function isHashable(value: unknown): boolean {
+  return value === null || typeof value === "string" || (typeof value === "number" && Number.isFinite(value));
+}
+
 /** A row of `audit_entries`, as stored, in the terms the entry hash is computed over. */
 interface HashedEntry {
   id: unknown;
@@ -64,10 +87,13 @@ interface HashedEntry {
 
 /**
  * The hash of an entry in the format its `hashVersion` names, or null if this
- * version does not know that format. Used for writing and for verifying, so the
+ * version does not know that format or the entry holds a value that no version
+ * writes. Used for writing and for verifying, so the
  * two cannot drift apart.
  */
 function computeEntryHash(e: HashedEntry): string | null {
+  if (!Object.values(e).every(isHashable)) return null;
+
   const base = {
     // Entries written before content stamping have no pack and no such key.
     ...(e.contentPack !== null ? { contentPack: e.contentPack } : {}),
@@ -197,7 +223,6 @@ export function verifyChain(db: Database.Database): ChainVerification {
 export class AuditLog {
   private db: Database.Database;
   private insertStmt: Database.Statement;
-  private insertCheckStmt: Database.Statement;
   private lastHash: string;
   private lastSequence: number;
   private contentPack: string | null = null;
@@ -222,11 +247,6 @@ export class AuditLog {
         @clientId, @metadata, @contentPack, @subscriber,
         @checkTexts, @contentMode, @contentDigest, @contentSalt, @hashVersion
       )
-    `);
-
-    this.insertCheckStmt = db.prepare(`
-      INSERT INTO check_details (audit_entry_id, check_type, category, risk_score, article_ref)
-      VALUES (@auditEntryId, @checkType, @category, @riskScore, @articleRef)
     `);
 
     this.insertCertificateStmt = db.prepare(`
@@ -292,9 +312,13 @@ export class AuditLog {
         ? entry.subscriber
         : typeof this.subscriber === "function" ? this.subscriber(now) : this.subscriber;
 
+    // SQLite stores UTF-8, which has no form for half a surrogate pair. JSON can
+    // carry one, and hashing it would hash something other than what is stored.
+    const text = (value: string | null | undefined): string | null => (value == null ? null : wellFormed(value));
+
     const checks = JSON.parse(entry.checksJson ?? "[]") as CheckResult[];
     const { checksJson, ...content }: StoredContent & { checksJson: string } = recordContent(
-      this.contentMode, entry.requestBody, entry.responseBody ?? null, checks,
+      this.contentMode, wellFormed(entry.requestBody), text(entry.responseBody), checks,
     );
 
     // The row exactly as it will be stored: what is hashed is what is written.
@@ -307,35 +331,22 @@ export class AuditLog {
       contentMode: this.contentMode,
       contentErasedAt: null,
       provider: entry.provider,
-      model: entry.model ?? null,
+      model: recordedModel(entry.model),
       riskScore: entry.riskScore ?? 0,
       riskLevel: entry.riskLevel ?? "none",
       actionTaken: entry.actionTaken ?? "pass",
       checksJson,
       domains: domainsJson,
-      clientId: entry.clientId ?? null,
-      metadata: entry.metadata ?? null,
+      clientId: text(entry.clientId),
+      metadata: text(entry.metadata),
       contentPack,
       subscriber,
       hashVersion: ENTRY_HASH_VERSION,
     };
-    const entryHash = computeEntryHash(row) as string;
+    const entryHash = computeEntryHash(row);
+    if (entryHash === null) throw new Error("An audit entry holds a value that cannot be hashed");
 
-    const insertAll = this.db.transaction(() => {
-      this.insertStmt.run({ ...row, entryHash });
-
-      for (const check of checks) {
-        this.insertCheckStmt.run({
-          auditEntryId: id,
-          checkType: check.check,
-          category: check.details?.match(/^\[([^\]]+)\]/)?.[1] ?? check.check,
-          riskScore: check.riskScore,
-          articleRef: check.articleRef ?? null,
-        });
-      }
-    });
-
-    insertAll();
+    this.insertStmt.run({ ...row, entryHash });
 
     this.lastHash = entryHash;
     this.lastSequence = sequence;

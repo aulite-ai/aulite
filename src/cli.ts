@@ -20,6 +20,9 @@ switch (command) {
   case "anchor":
     await runAnchor();
     break;
+  case "find":
+    await runFind();
+    break;
   case "erase":
     await runErase();
     break;
@@ -59,6 +62,7 @@ function printUsage(): void {
     aulite domains    List available compliance domains
     aulite verify     Verify the audit hash-chain + anchors (--online to check Rekor)
     aulite anchor     Anchor the current chain head to the Rekor transparency log
+    aulite find       List the audit entries whose text contains something, such as a name
     aulite erase      Erase the text of audit entries; the entries and the hash chain stay
     aulite content    Check the installed rule content against its signed manifest
     aulite certificate  Show the subscriber certificate this deployment records evidence under
@@ -143,19 +147,26 @@ async function runInit(): Promise<void> {
     selectedDomains.push("hr");
   }
 
-  const providerInput = await rl.question("\n  AI provider (anthropic/openai) [anthropic]: ");
-  const provider = providerInput === "openai" ? "openai" : "anthropic";
+  /** Ask until the answer is one of the options. The first one is the default. */
+  const choose = async (question: string, options: string[]): Promise<string> => {
+    for (;;) {
+      const answer = (await rl.question(`  ${question} (${options.join("/")}) [${options[0]}]: `)).trim().toLowerCase();
+      if (answer === "") return options[0];
+      if (options.includes(answer)) return answer;
+      console.log(`  Please answer ${options.join(", ")}, or press Enter for ${options[0]}.`);
+    }
+  };
 
-  const modeInput = await rl.question("  Analysis mode (advisory/enforcing) [advisory]: ");
-  const mode = modeInput === "enforcing" ? "enforcing" : "advisory";
+  console.log("");
+  const provider = await choose("AI provider", ["anthropic", "openai"]);
+  const mode = await choose("Analysis mode", ["advisory", "enforcing"]);
 
   console.log(`
   How much of the text of requests and responses should the audit log keep?
     full      everything
     redacted  everything but the personal data the patterns recognise
     none      no text, only the facts: time, model, score, detections, action`);
-  const contentInput = await rl.question("  Text in the audit log (full/redacted/none) [full]: ");
-  const logContent = ["redacted", "none"].includes(contentInput.trim()) ? contentInput.trim() : "full";
+  const logContent = await choose("Text in the audit log", ["full", "redacted", "none"]);
 
   rl.close();
 
@@ -292,7 +303,7 @@ async function runVerify(): Promise<void> {
 async function runErase(): Promise<void> {
   const { existsSync } = await import("node:fs");
   const { initDatabase } = await import("./logging/schema.js");
-  const { countErasable, eraseContent } = await import("./logging/entry-content.js");
+  const { countErasable, eraseContent, purgeErased } = await import("./logging/entry-content.js");
 
   const args = process.argv.slice(3);
   const id = flagValue(args, "entry");
@@ -326,14 +337,62 @@ async function runErase(): Promise<void> {
     console.log(`\n  ${fixed} selected entries were written by a version before 0.7. Their text is part of the`);
     console.log("  hash chain and cannot be erased without breaking it. They are left as they are.");
   }
-  if (erasable === 0) {
-    console.log("\n  No text to erase.\n");
-  } else if (flagValue(args, "confirm") !== "yes") {
+  if (erasable > 0 && flagValue(args, "confirm") !== "yes") {
     console.log(`\n  This would erase the text of ${erasable} entries for good. Repeat with --confirm yes to do it.\n`);
-  } else {
-    const erased = await eraseContent(db, selection);
-    console.log(`\n  Erased the text of ${erased} entries. Copies in backups are not affected.\n`);
+    db.close();
+    return;
   }
+
+  const erased = erasable > 0 ? await eraseContent(db, selection) : 0;
+  // Also when there is nothing to erase: an earlier run may have left this undone.
+  const purged = purgeErased(db, 5000);
+  db.close();
+  if (!purged) {
+    console.error(`
+  ${erased > 0 ? `The text of ${erased} entries is erased from the log, but it` : "No text to erase, but text that was erased before"} can still be read in the
+  files of the database: another program is reading ${database}.
+  Stop it (a backup, an open sqlite3 shell) and run the same command again.
+`);
+    process.exit(1);
+  }
+  console.log(erased > 0
+    ? `\n  Erased the text of ${erased} entries. Copies in backups are not affected.\n`
+    : "\n  No text to erase.\n");
+}
+
+async function runFind(): Promise<void> {
+  const { existsSync } = await import("node:fs");
+  const { initDatabase } = await import("./logging/schema.js");
+  const { findText } = await import("./logging/entry-content.js");
+
+  const wanted = process.argv.slice(3).join(" ").trim();
+  if (wanted === "") {
+    console.error(`
+  List the audit entries whose recorded text contains something: requests,
+  responses and what the checks quote. Capital and small letters are the same.
+
+  Usage:
+    aulite find <text>        for example: aulite find jane.doe@example.com
+`);
+    process.exit(1);
+  }
+
+  const { database } = await cliConfig();
+  if (!existsSync(database)) {
+    console.error(`\n  No audit database found at: ${database}\n`);
+    process.exit(1);
+  }
+
+  const db = initDatabase(database);
+  let found = 0;
+  console.log("");
+  for (const { id, timestamp } of findText(db, wanted)) {
+    console.log(`  ${timestamp}  ${id}`);
+    found++;
+  }
+  console.log(found > 0
+    ? `\n  ${found} entries. Erase the text of one with: aulite erase --entry <id> --confirm yes\n`
+    : "  No entry contains this text.\n");
   db.close();
 }
 

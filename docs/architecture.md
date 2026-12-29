@@ -42,13 +42,13 @@ Entry 3: prev_hash = entry_hash₂,  entry_hash = sha256(...)
 
 If any entry is modified, the chain breaks. Verification: `GET /verify`.
 
+An answer is not delivered without an entry: if the log cannot be written, the request fails. A streamed answer has left before its entry can be complete; if that entry cannot be written, Aulite forwards no further request (`503`) until it is.
+
 The entry hash covers the entry's id, sequence, timestamp, previous hash, provider, model, risk score, risk level, action, check results, content pack, domains, client id, metadata, subscriber certificate, and a salted digest of the text: the request, the response and the passages the checks quote. The text itself can be left out, redacted, or erased later without breaking the chain: see [Text and Personal Data in the Audit Log](data-protection.md).
 
 Each entry stores the format of its hash in `hash_version`, and keeps the one it was written with. Entries written by 0.6 (format 2) cover the text directly instead of through a digest. Entries written before 0.6 have no format number, and their hash does not cover `domains`, `client_id` or `metadata` (and, before 0.5, the content pack), so those columns of older entries can be changed without breaking the chain. Older entries were never written with a subscriber record: one that carries a record fails verification, and reports ignore it. An entry cannot be moved to another format, because the version is itself part of the hash.
 
-Two tables:
-- `audit_entries` — one row per request (scores, checks, metadata, and the text as far as it is kept)
-- `check_details` — normalized check results for efficient dashboard queries
+Entries are in the table `audit_entries`, one row per request: scores, checks, metadata, and the text as far as it is kept. Statistics and reports are computed from these rows. (Databases from before 0.7 also have a table `check_details`, a copy of the checks that no hash covers. It is no longer read or written.)
 
 ## Rule Pack System
 

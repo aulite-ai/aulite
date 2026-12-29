@@ -19,7 +19,13 @@ or `AULITE_LOG_CONTENT=redacted`.
 | `redacted` | recognised personal data replaced with a note such as `[redacted: IBAN]`, files taken out | the same, and the personal data that was detected is not quoted |
 | `none` | not kept | not kept |
 
-A mode applies to entries written from then on. An unknown value stops startup, so that a typing error cannot turn into a full record. `GET /health` and the dashboard show the mode in use, and the Art. 12 audit report states how many entries of the period hold text.
+A mode applies to entries written from then on. An unknown value or an unknown setting in the `logging` section stops startup, so that a typing error cannot turn into a full record. An empty environment variable counts as not set. `GET /health` and the dashboard show the mode in use, and the Art. 12 audit report states how many entries of the period hold text.
+
+A streamed answer is recorded as the text it adds up to. If it holds more than text, such as calls of tools or several choices, it is recorded as JSON.
+
+### What stays in every mode
+
+The facts are under the entry hash and stay for good. They are the time, provider, model, scores, action, the kinds of detections with the provisions they relate to, the domains, the rule pack and the subscriber certificate. Two of them could carry text from outside, so they are limited: a model name is recorded only if it looks like one, and a provision named by the LLM judge only as far as it is a reference to a known act.
 
 ### What redaction does not find
 
@@ -58,13 +64,15 @@ aulite erase --before 2027-01-01 --confirm yes
 To find the entries that mention someone, search the log:
 
 ```bash
-sqlite3 aulite-audit.db "SELECT id, timestamp FROM audit_entries
-  WHERE request_body || ifnull(response_body, '') || ifnull(check_texts, '') LIKE '%jane.doe@example.com%'"
+aulite find jane.doe@example.com
+aulite find Müller
 ```
 
-Characters outside ASCII may be stored as JSON escapes (`ü` as `\u00fc`), depending on the client that sent them.
+This also finds text that a client sent with escapes (`M\u00fcller`), which a search in the database would miss. It finds what is written, not who is meant: search for every form of a name.
 
-Aulite overwrites the erased text in the database file. **It cannot reach copies**: backups, snapshots of the volume, or the logs of your AI provider.
+Aulite overwrites the erased text in the files of the database. While another program is reading them, such as a backup, that is not possible: `aulite erase` then says so and ends with an error, and the same command finishes the work later. The running proxy tries again every minute.
+
+**It cannot reach copies**: backups, snapshots of the volume, or the logs of your AI provider.
 
 ## Why the chain still verifies
 
@@ -79,7 +87,7 @@ entry_hash     = sha256(facts, content_digest, prev_hash)
 - Erasing removes the text and the salt. The digest stays, the entry hash still matches, and the chain verifies. Without the salt the digest cannot be used to test a guess of what the text was.
 - An entry whose text is gone but not marked as erased fails verification, and so does an entry that says it has no text and has some.
 
-`aulite verify`, `GET /verify` and the audit report say how many entries had their text erased. The time of the erasure is not covered by the hash: what the log proves is that text was there and is gone, not when it went.
+`aulite verify`, `GET /verify` and the audit report say how many entries had their text erased. The erasure itself is not covered by the hash: what the log proves is that text was there and is gone, not when it went or who removed it. Anyone who can write to the database file can do the same as `aulite erase`.
 
 ## Entries written before 0.7
 

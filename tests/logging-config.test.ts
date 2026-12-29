@@ -50,6 +50,17 @@ describe("Settings for the text in the audit log", () => {
     expect(() => loadConfig()).toThrow(/logging\.content must be one of full, redacted, none/);
   });
 
+  it.each(["  contents: none\n", "  Content: none\n", "  content: none\n  retention: 5\n"])(
+    "does not start on a setting it does not know: %j", (yaml) => {
+      configure(yaml);
+      expect(() => loadConfig()).toThrow(/Unknown setting in the logging section/);
+    });
+
+  it("does not start on an empty section", () => {
+    configure("");
+    expect(() => loadConfig()).toThrow(/logging section is empty/);
+  });
+
   it.each([
     "  contentRetentionDays: 0\n",
     "  contentRetentionDays: -1\n",

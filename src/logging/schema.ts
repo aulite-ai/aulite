@@ -44,23 +44,6 @@ CREATE INDEX IF NOT EXISTS idx_sequence ON audit_entries(sequence);
 CREATE INDEX IF NOT EXISTS idx_risk_score ON audit_entries(risk_score);
 CREATE INDEX IF NOT EXISTS idx_provider_model ON audit_entries(provider, model);
 
--- Normalized check details for efficient dashboard queries
-CREATE TABLE IF NOT EXISTS check_details (
-  id              INTEGER PRIMARY KEY AUTOINCREMENT,
-  audit_entry_id  TEXT NOT NULL,
-  check_type      TEXT NOT NULL,
-  category        TEXT NOT NULL,
-  risk_score      REAL NOT NULL,
-  article_ref     TEXT,
-  flagged_content TEXT,
-  FOREIGN KEY (audit_entry_id) REFERENCES audit_entries(id)
-);
-
-CREATE INDEX IF NOT EXISTS idx_check_entry ON check_details(audit_entry_id);
-CREATE INDEX IF NOT EXISTS idx_check_category ON check_details(category);
-CREATE INDEX IF NOT EXISTS idx_check_type ON check_details(check_type);
-CREATE INDEX IF NOT EXISTS idx_check_score ON check_details(risk_score);
-
 CREATE TABLE IF NOT EXISTS anchors (
   id                    TEXT PRIMARY KEY,
   created_at            TEXT NOT NULL,
