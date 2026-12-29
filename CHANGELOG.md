@@ -6,13 +6,14 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 
 ## 0.7.1 "Charter" — 2026-12-29
 
-The bundled rules are now `aulite-community` `2026.12.3`. The engine itself has not changed.
+The bundled rules are now `aulite-community` `2026.12.3`.
 
 ### Added
 - **Rules for the two prohibitions that apply since 2 December 2026**, added to the AI Act by Regulation (EU) 2026/1744: generating intimate or sexually explicit imagery of an identifiable person without explicit consent (Art. 5(1)(ba)), and generating child sexual abuse material (Art. 5(1)(bb)). Both have the score 10, in the patterns (`prohibited_intimate_imagery`, `prohibited_child_abuse_material`) and in the instructions of the LLM judge. **In enforcing mode such requests are now blocked.** The patterns are in English and find direct wording; the LLM judge is needed for the rest.
 
 ### Fixed
 - **A mere mention of a criminal record was reported as a prohibited practice** under AI Act Art. 5(1)(d), with the score 9. That provision is about predicting offences from profiling. Criminal records are now a category of their own, `criminal_records`, with the score 7 and the provision that covers them, GDPR Art. 10. Entries already in the log keep what they recorded.
+- **"Single", "blind" and other words that should count only in texts about work were flagged at the start of any message.** The field name `role`, which every chat request contains, was taken for such a text.
 - **Fewer false alarms on ordinary business texts.** "Works council", "trade union", "collective bargaining", "wheelchair", "blind" and "impairment" now count only near words about choosing people, such as "candidate" or "reject". "No legal terms without explanation" is no longer a refusal to explain, nor `no "rockstar"` a use of the word, nor "accent colour" a proxy for origin. Of the 160 lawful texts on which these false alarms were found, the `hr` and `finance` rules now flag 2 instead of 8; expect more on texts of your own.
 
 ## 0.7.0 "Charter" — 2026-12-29

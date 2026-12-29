@@ -117,6 +117,13 @@ describe("Keyword Rules", () => {
     expect(found?.details).toContain("Matched 2 passage(s)");
   });
 
+  it("does not take the fields of a request for a text about work", () => {
+    const body = (content: string) => JSON.stringify({ model: "m", messages: [{ role: "user", content }] });
+    expect(checkKeywords(body("Is a single server enough for 200 users?"), merged.rules)).toEqual([]);
+    expect(checkKeywords(body("One colleague uses a wheelchair, find an accessible restaurant."), merged.rules)).toEqual([]);
+    expect(checkKeywords(body("Is she single? The role needs travel."), merged.rules)).toHaveLength(1);
+  });
+
   it("finds a word whose context is in only one reading of the text", () => {
     const [readingA, readingB] = ["ncandidate is single", "\ncandidate is single"];
     for (const texts of [[readingA, readingB], [readingB, readingA]]) {

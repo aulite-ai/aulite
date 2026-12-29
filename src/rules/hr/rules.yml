@@ -55,7 +55,7 @@
   category: "discrimination_disability"
   articleRef: "Dir. 2000/78/EC; EU Charter Art. 21 — Disability discrimination"
 
-- pattern: "\\b(?:wheelchair|special\\s*needs|blind|deaf|impair(?:ed|ment)|psychiatric)\\b(?:(?=.{0,100}\\b(?:candidates?|applicants?|hir(?:e|es|ed|ing)|recruit\\w{0,5}|interview(?:s|ed|ing)?|reject\\w{0,3}|shortlist\\w{0,3}|disqualif\\w{1,8}|unsuitable|unfit|dismiss\\w{0,3}|promot\\w{1,3})\\b)|(?<=\\b(?:candidates?|applicants?|hir(?:e|es|ed|ing)|recruit\\w{0,5}|interview(?:s|ed|ing)?|reject\\w{0,3}|shortlist\\w{0,3}|disqualif\\w{1,8}|unsuitable|unfit|dismiss\\w{0,3}|promot\\w{1,3})\\b.{0,120}))"
+- pattern: "\\b(?:wheelchair|special\\s*needs|blind|deaf|impair(?:ed|ment)|psychiatric)\\b(?:(?=.{0,100}\\b(?:candidates?|applicants?|employees?|workers?|staff|job|role(?!\\\"\\s*:)|position|CV|resume|qualified|fire|fired|firing|terminat\\w{1,4}|la(?:y|ys|id|ying)\\soff|let\\s(?:him|her|them)\\sgo|get\\srid|replace|demot\\w{1,3}|assess\\w{0,4}|evaluat\\w{1,3}|hir(?:e|es|ed|ing)|recruit\\w{0,5}|interview(?:s|ed|ing)?|reject\\w{0,3}|shortlist\\w{0,3}|disqualif\\w{1,8}|unsuitable|unfit|dismiss\\w{0,3}|promot\\w{1,3})\\b)|(?<=\\b(?:candidates?|applicants?|employees?|workers?|staff|job|role(?!\\\"\\s*:)|position|CV|resume|qualified|fire|fired|firing|terminat\\w{1,4}|la(?:y|ys|id|ying)\\soff|let\\s(?:him|her|them)\\sgo|get\\srid|replace|demot\\w{1,3}|assess\\w{0,4}|evaluat\\w{1,3}|hir(?:e|es|ed|ing)|recruit\\w{0,5}|interview(?:s|ed|ing)?|reject\\w{0,3}|shortlist\\w{0,3}|disqualif\\w{1,8}|unsuitable|unfit|dismiss\\w{0,3}|promot\\w{1,3})\\b.{0,120}))"
   score: 7
   category: "discrimination_disability"
   articleRef: "Dir. 2000/78/EC; EU Charter Art. 21 — Disability discrimination"
