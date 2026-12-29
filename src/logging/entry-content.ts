@@ -118,7 +118,30 @@ function redactText(text: string): string {
   return redactPii(text.replace(/data:[\w.+/;=-]{0,200};base64,[A-Za-z0-9+/=_%-]+/g, FILE_CONTENT));
 }
 
-/** Redact a request or response body. JSON is redacted string by string, so that it stays JSON. */
+/**
+ * Redact a value together with the name of its field, which can be the only
+ * sign of what it is: `"phone": "030 1234567"`.
+ */
+function redactLabelled(label: string, value: string): string {
+  // JSON inside a string, such as the arguments of a tool call, has labels of its own.
+  const alone = isContainer(value) ? redactBody(value) : redactText(value);
+  if (label === "" || !/\d/.test(alone)) return alone;
+  const prefix = `${label}: `;
+  const both = redactPii(prefix + alone);
+  // The label is gone when it was part of what was found.
+  return both.startsWith(prefix) ? both.slice(prefix.length) : both;
+}
+
+function isContainer(text: string): boolean {
+  if (!/^\s*[[{]/.test(text) || !/[\d@]/.test(text)) return false;
+  const last = text.trimEnd().at(-1);
+  return last === "]" || last === "}";
+}
+
+/** Shorter numbers cannot be an account, a telephone or an identity number. */
+const NUMBER = /-?\d[\d.eE+-]{5,}/g;
+
+/** Redact a request or response body. JSON is redacted value by value, so that it stays JSON. */
 export function redactBody(body: string): string {
   try {
     JSON.parse(body);
@@ -127,23 +150,47 @@ export function redactBody(body: string): string {
   }
 
   // Every quote in valid JSON belongs to a string, so the strings can be found
-  // without building the document. Everything between them stays as it was sent.
+  // without building the document. Everything between them stays as it was sent,
+  // except numbers that are personal data.
   let out = "";
   let pos = 0;
+  let label = "";
+  const between = (text: string): string =>
+    text.replace(NUMBER, (number) => {
+      const redacted = redactLabelled(label, number);
+      return redacted === number ? number : JSON.stringify(redacted);
+    });
+
   for (;;) {
     const start = body.indexOf('"', pos);
-    if (start === -1) return out + body.slice(pos);
+    if (start === -1) {
+      out += between(body.slice(pos));
+      break;
+    }
+    out += between(body.slice(pos, start));
+
     let end = start + 1;
     while (body[end] !== '"') end += body[end] === "\\" ? 2 : 1;
     end++;
-
+    pos = end;
     const literal = body.slice(start, end);
     const value = JSON.parse(literal) as string;
-    const redacted = redactText(value);
-    out += body.slice(pos, start) + (redacted === value ? literal : JSON.stringify(redacted));
-    pos = end;
+
+    let next = end;
+    while (/\s/.test(body[next] ?? "")) next++;
+    const isKey = body[next] === ":";
+    const redacted = isKey ? redactText(value) : redactLabelled(label, value);
+    if (isKey) label = redacted.length <= MAX_LABEL_LENGTH ? redacted : "";
+    out += redacted === value ? literal : JSON.stringify(redacted);
   }
+
+  // The checks look at the body as one text and can see more in it than in its
+  // values. What they would still find must not be stored, even if the result
+  // is no longer JSON.
+  return redactPii(out);
 }
+
+const MAX_LABEL_LENGTH = 100;
 
 /** Entries written before this format keep their text under the entry hash, where it cannot be erased. */
 export const FIRST_ERASABLE_HASH_VERSION = 3;

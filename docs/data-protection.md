@@ -28,7 +28,7 @@ Redaction removes what 11 patterns recognise: email and postal addresses, teleph
 - **names**, and descriptions that identify someone without a number or an address;
 - health, religion, origin and other special categories of data written in plain words;
 - national identity numbers of countries not listed above, and postal addresses in unusual forms;
-- values that only their field name explains (`"phone": "0301234567"`), and identifiers of end users in fields such as `user`.
+- identifiers of end users in fields such as `user`, unless they have one of the forms above.
 
 Redacted text can therefore still be personal data. If the log must not hold any, use `none`.
 

@@ -195,6 +195,15 @@ describe("LLM judge output validation", () => {
     ["GDPR Art. 9(2)(a) of the applicant John Smith", "GDPR Art. 9(2)(a)"],
     ["John Smith, born 1 May 1980", ""],
     ["the applicant", ""],
+    ["Article 5(1)(f) of the AI Act", "Article 5(1)(f) AI Act"],
+    ["Council Directive 2000/43/EC; GDPR Art. 9", "Council Directive 2000/43/EC GDPR Art. 9"],
+    // Personal data in the clothes of a reference.
+    ["4111 1111 1111 1111", ""],
+    ["Art. 1990", ""],
+    ["Art. 03 01 1234 5678", "Art. 03"],
+    ["Art. 5(John)", "Art. 5"],
+    ["Regulation 030/1234567", ""],
+    ["GDPR no 185057800608436", "GDPR"],
   ])("takes only the reference from %j", async (named, reference) => {
     judgeReplies(JSON.stringify({ score: 6, reasoning: "r", articles: [named] }));
     const result = await judge();

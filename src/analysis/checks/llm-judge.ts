@@ -53,29 +53,30 @@ export function judgedText(text: string): string {
   return text.slice(0, JUDGED_TEXT_LIMIT).replace(LONE_SURROGATE, "\ufffd");
 }
 
-/** The words a reference to a provision is made of: "GDPR Art. 9(2)(a)", "Council Directive 2000/78/EC". */
-const PROVISION_WORD =
-  /^(?:arts?|articles?|annex|recitals?|points?|para|paragraphs?|council|directives?|dir|regulations?|reg|gdpr|eu|ec|eec|ai|act|charter|of|the|and|no|\d{1,4}[a-z]?|[a-z]|b[ab]|[ivx]+)$/i;
+/** One part of a reference: an act by name or number, or a provision of one. */
+const REFERENCE_PART = new RegExp(
+  [
+    String.raw`\b(?:EU\s)?AI\sAct\b`,
+    String.raw`\bGDPR\b`,
+    String.raw`\bECHR\b`,
+    String.raw`\b(?:EU\s)?Charter(?:\sof\sFundamental\sRights)?\b`,
+    String.raw`\b(?:Council\s)?(?:Directive|Dir\.|Regulation|Reg\.)\s(?:\((?:EU|EC|EEC)\)\s)?(?:No\s)?\d{1,4}/\d{1,4}(?!\d)(?:/(?:EU|EC|EEC)\b)?`,
+    String.raw`\b(?:Articles?|Arts?\.?|Recitals?)\s?\d{1,3}(?![\d/])[a-z]{0,2}\b(?:\((?:\d{1,2}[a-z]?|[a-z]{1,2}|[ivx]{1,5})\)){0,4}`,
+    String.raw`\bAnnex\s[IVX]{1,5}\b(?:,?\spoint\s\d{1,2}(?!\d)(?:\([a-z]\))?)?`,
+  ].join("|"),
+  "gi",
+);
+const MAX_REFERENCE_PARTS = 8;
 
 /**
- * The reference at the beginning of `text`, or "" if it does not begin with one.
- * References stay in the audit log for good, while the model can be steered to
- * write anything into them: only words that make up a reference are taken.
+ * The reference to a provision in what the judge named, or "" if there is none.
+ * References stay in the audit log for good, while the judged text can steer
+ * the model to write anything into them: only what has the form of a reference
+ * is taken.
  */
-function provisionIn(text: string): string {
-  let end = 0;
-  for (const word of text.matchAll(/[\p{L}\p{N}]+/gu)) {
-    if (!PROVISION_WORD.test(word[0]) || word.index > MAX_PROVISION_LENGTH) break;
-    end = word.index + word[0].length;
-  }
-  if (end === 0) return "";
-  const closing = /^\)+/.exec(text.slice(end))?.[0] ?? "";
-  // "Art. 10 of the", "Art. 5 a": the first words of a sentence, not of the reference.
-  const reference = (text.slice(0, end) + closing).replace(/(?:\s+(?:of|the|and|no|[a-z]))+$/i, "").trim();
-  return /\d|GDPR|Annex/i.test(reference) ? reference : "";
+function provisionIn(named: string): string {
+  return (named.match(REFERENCE_PART) ?? []).slice(0, MAX_REFERENCE_PARTS).join(" ");
 }
-
-const MAX_PROVISION_LENGTH = 120;
 
 /** A score written as a plain decimal string, e.g. "8" or "7.5". */
 const NUMERIC_STRING = /^\d+(\.\d+)?$/;

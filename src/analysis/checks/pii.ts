@@ -9,7 +9,7 @@ interface PiiPattern {
 }
 
 /** Between a label and its value, also in JSON and in JSON quoted inside JSON: `DOB: 1.2.90`, `\"dob\": \"1990-02-01\"`. */
-const SEP = String.raw`["'\\\s]{0,5}(?:[:=#]|(?:is|ist)\b)?["'\\\s]{0,5}`;
+const SEP = String.raw`["'\\\s]{0,9}(?:[:=#]|(?:is|ist)\b)?["'\\\s]{0,9}`;
 /** "number" after a label: `Passport No.`, `BSN-nummer`, `id_number`, `Passeport n°`. */
 const NO = String.raw`(?:[\s_-]{0,2}(?:(?:number|nummer|no|nr)\b\.?|n[°º]))?`;
 const MONTH = String.raw`[a-zà-ÿ]{3,10}\.?`;

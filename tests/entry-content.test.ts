@@ -8,7 +8,9 @@ import { AuditLog } from "../src/logging/audit-log.js";
 import { countErasable, eraseContent, redactBody, startContentRetention } from "../src/logging/entry-content.js";
 import { getContentUsage, getIncidents, getTopCategories } from "../src/reporting/stats.js";
 import { createServer } from "../src/proxy/server.js";
+import { checkPii } from "../src/analysis/checks/pii.js";
 import type { AuliteConfig, LogContentMode } from "../src/config/types.js";
+import samples from "./fixtures/personal-data.json" with { type: "json" };
 
 const ALL = { from: "2000-01-01", to: "2100-01-01" };
 const EMAIL = "jane.doe@applicant.example";
@@ -242,6 +244,48 @@ describe("Redacting a body", () => {
     expect(() => JSON.parse(redacted)).not.toThrow();
     expect(redacted).toContain("[redacted: ");
     expect(redacted).not.toMatch(/applicant\.example|1990/);
+  });
+
+  it.each([
+    ['{"phone":"030 1234567"}', '{"phone":"[redacted: phone number]"}'],
+    ['{ "passportNumber" : "AB1234567", "n": 1 }', '{ "passportNumber" : "[redacted: passport number]", "n": 1 }'],
+    ['{"date_of_birth":"1990-03-15","created":"1990-03-15"}', '{"date_of_birth":"[redacted: date of birth]","created":"1990-03-15"}'],
+    ['{"phone":4930123456789,"tokens":4930123456789}', '{"phone":"[redacted: phone number]","tokens":4930123456789}'],
+    ['{"id":185057800608436}', '{"id":"[redacted: French NIR]"}'],
+    ['{"mobile":["0170 1234567","0171 7654321"]}', '{"mobile":["[redacted: phone number]","[redacted: phone number]"]}'],
+    ['{"phone":"ask at the desk","max_tokens":4096,"seed":123456789}', '{"phone":"ask at the desk","max_tokens":4096,"seed":123456789}'],
+  ])("reads a value together with the name of its field: %s", (body, expected) => {
+    expect(redactBody(body)).toBe(expected);
+  });
+
+  /** Ways a sample can sit in a request. */
+  const forms: Array<[string, (text: string) => unknown]> = [
+    ["as a value", (text) => ({ content: text })],
+    ["as a key", (text) => ({ [text]: 1 })],
+    ["in a sentence on its own line", (text) => ({ content: `Notes\n${text}\nend` })],
+    ["as JSON inside a string", (text) => ({ arguments: JSON.stringify({ note: text }) })],
+    ["as JSON inside JSON inside a string", (text) => ({ a: JSON.stringify({ b: JSON.stringify([text]) }) })],
+    ["with its label as the key", (text) => {
+      const [, label, value] = /^["{]*([\p{L}_ -]+?)["]*\s*[:=]\s*["]*(.+?)["}]*$/u.exec(text) ?? [];
+      return label ? { [label]: value } : { content: text };
+    }],
+  ];
+
+  it.each(forms)("leaves nothing the checks would find in a body with the sample %s", (_name, wrap) => {
+    for (const { text, value } of samples.found) {
+      const body = JSON.stringify(wrap(text));
+      const redacted = redactBody(body);
+      expect(redacted, body).not.toContain(value);
+      expect(checkPii(redacted), redacted).toEqual([]);
+      expect(() => JSON.parse(redacted), redacted).not.toThrow();
+    }
+  });
+
+  it.each(forms)("leaves harmless text %s as it is", (_name, wrap) => {
+    for (const text of samples.notPersonalData) {
+      const body = JSON.stringify(wrap(text));
+      expect(redactBody(body)).toBe(body);
+    }
   });
 
   it("takes out files", () => {
