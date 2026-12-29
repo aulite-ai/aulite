@@ -4,6 +4,10 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 
 ## Unreleased
 
+## 0.7.0 "Charter" — 2026-12-29
+
+**Upgrade from any earlier version.** One request could break the hash chain of the audit log for good, and one could stop the proxy: see Security. Back up the database first: once 0.7 has written to it, older versions report it as broken.
+
 ### Added
 - **You decide how much text the audit log keeps.** `logging.content` (or `AULITE_LOG_CONTENT`): `full`, as before; `redacted`, which replaces recognised personal data and takes out files; or `none`, which records the facts of a request and no text at all. See [Text and Personal Data in the Audit Log](docs/data-protection.md), also for what redaction does not find.
 - **Text can be erased without breaking the hash chain**: once it is older than `logging.contentRetentionDays` (or `AULITE_CONTENT_RETENTION_DAYS`), or with `aulite erase --entry <id>` and `aulite erase --before <date>`. The entry stays, with its scores, detections and action. If another program keeps the old pages of the database in use, the command says so instead of reporting success. Entries now carry their text under a salted digest instead of under the entry hash itself (`hash_version` 3). Entries written by earlier versions keep verifying, but their text cannot be erased.
