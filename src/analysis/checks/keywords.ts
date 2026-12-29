@@ -13,7 +13,8 @@ const CONTEXT_REQUIRED_WORDS = new Set([
 ]);
 
 // If the match is a common word, require an HR-context word within ±100 chars
-const HR_CONTEXT_PATTERN = /\b(?:candidate|applicant|employee|worker|hire|hiring|recruit|interview|resume|CV|job|role|position|staff|team\s*member|apply|qualified|disqualif|reject|shortlist|assess|evaluat|screened?|onboard)\b/i;
+// ("role": is a field of every chat message and says nothing about its text)
+const HR_CONTEXT_PATTERN = /\b(?:candidate|applicant|employee|worker|hire|hiring|recruit|interview|resume|CV|job|role(?!"\s*:)|position|staff|team\s*member|apply|qualified|disqualif|reject|shortlist|assess|evaluat|screened?|onboard)\b/i;
 
 function isCommonWordMatch(matchText: string): boolean {
   const word = matchText.trim().toLowerCase();

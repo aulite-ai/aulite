@@ -84,8 +84,8 @@ describe("Rule Loader", () => {
     expect(categories).toContain("platform_work_directive");
   });
 
-  it("total rule count matches original (base + hr = 52)", () => {
+  it("total rule count matches original (base + hr = 55)", () => {
     const { rules } = loadRulePacks(["hr"]);
-    expect(rules.length).toBe(52);
+    expect(rules.length).toBe(55);
   });
 });

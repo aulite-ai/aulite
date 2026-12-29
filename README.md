@@ -3,7 +3,7 @@
 <img src="docs/banner.jpg" alt="Aulite — EU AI Act Compliance Proxy" width="100%" />
 
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-694%20passing-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/tests-708%20passing-brightgreen.svg)]()
 [![Docker Pulls](https://img.shields.io/docker/pulls/el1ght/aulite.svg?logo=docker&logoColor=white)](https://hub.docker.com/r/el1ght/aulite)
 [![Docker Size](https://img.shields.io/docker/image-size/el1ght/aulite/latest?logo=docker&logoColor=white&label=image)](https://hub.docker.com/r/el1ght/aulite)
 [![Node](https://img.shields.io/badge/node-%3E%3D22-339933.svg?logo=node.js&logoColor=white)]()
@@ -12,7 +12,7 @@
 [![GitHub Issues](https://img.shields.io/github/issues/aulite-ai/aulite?logo=github)](https://github.com/aulite-ai/aulite/issues)
 [![GitHub Last Commit](https://img.shields.io/github/last-commit/aulite-ai/aulite?logo=github)](https://github.com/aulite-ai/aulite/commits/main)
 [![EU AI Act](https://img.shields.io/badge/EU%20AI%20Act-Annex%20III-orange.svg)]()
-[![Compliance Rules](https://img.shields.io/badge/compliance%20rules-143-blueviolet.svg)]()
+[![Compliance Rules](https://img.shields.io/badge/compliance%20rules-146-blueviolet.svg)]()
 [![Risk Domains](https://img.shields.io/badge/risk%20domains-8-teal.svg)]()
 [![Overhead](https://img.shields.io/badge/overhead-%3C5ms-green.svg)]()
 [![Self Hosted](https://img.shields.io/badge/self--hosted-yes-blue.svg)]()
@@ -46,7 +46,7 @@ client = OpenAI(
 The EU AI Act (Regulation (EU) 2024/1689) requires high-risk AI systems to log their operation (Art. 12) and their deployers to keep those logs and monitor the system (Art. 26). After the amendments of Regulation (EU) 2026/1744:
 
 - the obligations for high-risk systems listed in Annex III (hiring, credit scoring, insurance, education and others) apply from **2 December 2027**, and to systems already in use by then only after a significant change of their design (systems for public authorities: by 2 August 2030 in any case);
-- the bans on prohibited practices (Art. 5) and the transparency duties (Art. 50) already apply.
+- the bans on prohibited practices (Art. 5) and the transparency duties (Art. 50) already apply. Two further bans apply since **2 December 2026**: generating intimate imagery of an identifiable person without consent, and generating child sexual abuse material.
 
 Fines go up to EUR 35 million or 7% of worldwide annual turnover for prohibited practices, and up to EUR 15 million or 3% for breaches of the obligations of providers and deployers (Art. 99).
 
@@ -80,7 +80,7 @@ Open `http://localhost:3000` for the dashboard.
 
 **Analysis Pipeline**
 
-- 143 keyword rules across all 8 EU AI Act Annex III high-risk categories
+- 146 keyword rules across all 8 EU AI Act Annex III high-risk categories
 - 11 patterns for personal data in European formats (IBAN, telephone, dates of birth, addresses, identity numbers)
 - Context-aware matching — "single-threaded" won't trigger, "is the candidate single?" will
 - Optional LLM Judge for deeper semantic analysis
@@ -99,7 +99,7 @@ Open `http://localhost:3000` for the dashboard.
 | Migration & Asylum | Point 7 | 13 |
 | Justice | Point 8 | 14 |
 
-Base rules (Art. 5 prohibitions, GDPR Art. 9) are always active.
+Base rules (Art. 5 prohibitions, GDPR Art. 9 and 10) are always active.
 
 **Audit Trail**
 

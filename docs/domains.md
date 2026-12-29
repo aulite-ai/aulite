@@ -1,6 +1,6 @@
 # Compliance Domains
 
-Aulite organizes compliance rules into domain-specific packs aligned with the 8 high-risk categories defined in EU AI Act Annex III. Base rules (Art. 5 prohibitions, GDPR Art. 9) are always active.
+Aulite organizes compliance rules into domain-specific packs aligned with the 8 high-risk categories defined in EU AI Act Annex III. Base rules (Art. 5 prohibitions, GDPR Art. 9 and 10) are always active.
 
 ## Available Domains
 
@@ -15,7 +15,7 @@ Aulite organizes compliance rules into domain-specific packs aligned with the 8 
 | `migration` | Point 7 | 13 | Migration, asylum, border control |
 | `justice` | Point 8 | 14 | Administration of justice |
 
-Base rules (always loaded): 19 rules covering Art. 5 prohibited practices, GDPR Art. 9 special categories, Art. 86 right to explanation, Art. 27 FRIA, Art. 4 AI literacy.
+Base rules (always loaded): 22 rules covering Art. 5 prohibited practices (with the two that apply since 2 December 2026), GDPR Art. 9 special categories, GDPR Art. 10 criminal records, Art. 86 right to explanation, Art. 27 FRIA, Art. 4 AI literacy.
 
 ## Configuring Domains
 
