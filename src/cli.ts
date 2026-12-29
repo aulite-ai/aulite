@@ -22,6 +22,13 @@ switch (command) {
   case "content":
     await runContent();
     break;
+  case "--version":
+  case "-v":
+  case "version": {
+    const { readVersionInfo, formatVersion } = await import("./version.js");
+    console.log(`aulite ${formatVersion(readVersionInfo())}`);
+    break;
+  }
   case "--help":
   case "-h":
   case "help":
@@ -46,6 +53,7 @@ function printUsage(): void {
     aulite verify     Verify the audit hash-chain + anchors (--online to check Rekor)
     aulite anchor     Anchor the current chain head to the Rekor transparency log
     aulite content    Check the installed rule content against its signed manifest
+    aulite version    Print the version and release codename
     aulite help       Show this help message
 
   Environment variables:

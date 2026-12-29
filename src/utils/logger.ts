@@ -118,6 +118,7 @@ export const logger = {
  */
 export function printBanner(opts: {
   version: string;
+  codename: string | null;
   port: number;
   host: string;
   provider: string;
@@ -136,7 +137,7 @@ export function printBanner(opts: {
 
   const lines = [
     "",
-    `  ${c.bold}${c.green}AULITE${c.reset} ${c.dim}v${opts.version}${c.reset}`,
+    `  ${c.bold}${c.green}AULITE${c.reset} ${c.dim}v${opts.version}${opts.codename ? ` "${opts.codename}"` : ""}${c.reset}`,
     "",
     `  ${ICONS.arrow}  ${c.bold}Local:${c.reset}    ${c.cyan}http://localhost:${c.bold}${opts.port}${c.reset}`,
     `  ${ICONS.arrow}  ${c.bold}Provider:${c.reset} ${opts.provider}`,

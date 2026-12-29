@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { readFileSync, existsSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
@@ -11,19 +11,13 @@ import { loadRulePacks, resolveRulesDir } from "./rules/loader.js";
 import { getContentPack } from "./rules/content-pack.js";
 import { Anchorer, loadOrCreateSigningKey } from "./logging/anchor.js";
 import { printBanner, logger } from "./utils/logger.js";
+import { readVersionInfo } from "./version.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-function readVersion(): string {
-  const candidates = [resolve(__dirname, "../package.json"), resolve(process.cwd(), "package.json")];
-  const pkgPath = candidates.find(existsSync);
-  if (!pkgPath) return "0.0.0";
-  return JSON.parse(readFileSync(pkgPath, "utf-8")).version;
-}
-
 function main(): void {
   const config = loadConfig();
-  const version = readVersion();
+  const { version, codename } = readVersionInfo();
   const db = initDatabase(config.logging.database);
   const auditLog = new AuditLog(db);
   const app = createServer(config, auditLog, version);
@@ -53,6 +47,7 @@ function main(): void {
   serve({ fetch: app.fetch, port: config.server.port }, () => {
     printBanner({
       version,
+      codename,
       port: config.server.port,
       host: config.server.host,
       provider: config.provider.default,
