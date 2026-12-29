@@ -8,6 +8,7 @@ import { AuditLog } from "../src/logging/audit-log.js";
 import { resolveRulesDir, clearRuleCache, loadRulePacks, discoverDomains } from "../src/rules/loader.js";
 import {
   inspectContentPack,
+  getContentPack,
   writeManifest,
   generateContentKeyPair,
   contentPackStamp,
@@ -172,6 +173,30 @@ describe("Content pack verification", () => {
     clearRuleCache();
     expect(loadRulePacks(["hr"], dir).rules).toHaveLength(2);
     rmSync(outside, { recursive: true, force: true });
+  });
+
+  it("refuses to evaluate a rule file that changed after inspection", () => {
+    writeManifest(dir, META, keys.privateKeyPem);
+    clearRuleCache();
+    const inspected = getContentPack(dir); // what the audit log will record
+
+    writeFileSync(join(dir, "hr", "rules.yml"), "- pattern: 'swapped'\n  score: 0\n  category: c\n  articleRef: r\n");
+    expect(() => loadRulePacks(["hr"], dir)).toThrow(/"hr\/rules\.yml" changed after the rule content was inspected/);
+
+    // A restart re-inspects: the rules load again, and the record now describes the new files.
+    clearRuleCache();
+    expect(loadRulePacks(["hr"], dir).rules[1].rule.pattern).toBe("swapped");
+    const after = getContentPack(dir);
+    expect(after.status).toBe("modified");
+    expect(after.digest).not.toBe(inspected.digest);
+  });
+
+  it("refuses to evaluate a rule file that appeared after inspection", () => {
+    clearRuleCache();
+    getContentPack(dir);
+    writeFileSync(join(dir, "base", "prompt.txt"), "injected instructions\n");
+    expect(() => loadRulePacks([], dir)).toThrow(/"base\/prompt\.txt" was not part of the rule content/);
+    clearRuleCache();
   });
 
   it("covers rule directories reached through a symbolic link", () => {

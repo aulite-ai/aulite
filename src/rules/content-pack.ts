@@ -41,6 +41,8 @@ export interface ContentPackInfo {
   status: ContentPackStatus;
   /** What differs from the manifest when status is "modified". */
   problems: string[];
+  /** sha256 of every content file as inspected (POSIX path relative to the pack root). */
+  files: Record<string, string>;
 }
 
 export interface ContentPackStamp {
@@ -179,6 +181,7 @@ export function inspectContentPack(
     manifestDigest: null,
     status,
     problems,
+    files,
   });
 
   if (!existsSync(manifestPath)) return custom("unsigned", []);
@@ -209,6 +212,7 @@ export function inspectContentPack(
     manifestDigest: sha256(raw),
     status,
     problems,
+    files,
   };
 }
 
@@ -230,7 +234,9 @@ export function clearContentPackCache(): void {
 }
 
 /** The compact record written into every audit entry. */
-export function contentPackStamp(info: ContentPackInfo): string {
+export function contentPackStamp(
+  info: Pick<ContentPackInfo, "name" | "version" | "digest" | "manifestDigest" | "status">,
+): string {
   const stamp: ContentPackStamp = {
     name: info.name,
     version: info.version,

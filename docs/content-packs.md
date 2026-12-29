@@ -35,7 +35,7 @@ Content files are everything inside the pack's sub-directories. Dotfiles and fil
 - **The Art. 12 audit report** lists which pack versions evaluated the entries of the period, and how many entries each.
 - **`GET /health`** returns the pack currently loaded.
 
-The status reflects the files as they were when the proxy started. Restart after changing rules.
+The record describes the files as inspected at startup, and the loader holds the proxy to it: every rule file is hashed again as it is read, and the proxy refuses to start if a file changed or appeared since the inspection. Restart after changing rules.
 
 ## Commands
 

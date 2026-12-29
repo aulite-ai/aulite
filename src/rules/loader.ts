@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import type { KeywordRule, LoadedRulePack } from "./types.js";
+import { getContentPack, clearContentPackCache } from "./content-pack.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -90,16 +92,42 @@ export function resolveRulesDir(rulesDir?: string): string {
   return rulesDir ? resolve(rulesDir) : findRulesDir();
 }
 
-function loadPack(dir: string, domain: string): LoadedRulePack {
+/**
+ * Read a rule file and check it against the content-pack inspection. The audit
+ * log records the digest taken at inspection, so the rules that get evaluated
+ * must be those exact bytes: a file that changed or appeared since then is refused.
+ */
+function readInspected(baseDir: string, relPath: string, inspected: Record<string, string>): string {
+  const bytes = readFileSync(resolve(baseDir, relPath));
+  const expected = Object.prototype.hasOwnProperty.call(inspected, relPath) ? inspected[relPath] : null;
+
+  if (expected === null) {
+    throw new Error(
+      `Rule file "${relPath}" was not part of the rule content when it was inspected ` +
+        `(domain names are case-sensitive). Restart Aulite to re-inspect the rule content.`,
+    );
+  }
+  if (createHash("sha256").update(bytes).digest("hex") !== expected) {
+    throw new Error(
+      `Rule file "${relPath}" changed after the rule content was inspected. ` +
+        `Restart Aulite to re-inspect the rule content.`,
+    );
+  }
+  return bytes.toString("utf-8");
+}
+
+function loadPack(baseDir: string, domain: string, inspected: Record<string, string>): LoadedRulePack {
+  const dir = domainDir(baseDir, domain);
   const rulesPath = resolve(dir, "rules.yml");
-  const promptPath = resolve(dir, "prompt.txt");
 
   if (!existsSync(rulesPath)) {
     throw new Error(`Rule pack "${domain}" missing rules.yml at ${rulesPath}`);
   }
 
-  const rules = parseYaml(readFileSync(rulesPath, "utf-8")) as KeywordRule[];
-  const prompt = existsSync(promptPath) ? readFileSync(promptPath, "utf-8") : "";
+  const rules = parseYaml(readInspected(baseDir, `${domain}/rules.yml`, inspected)) as KeywordRule[];
+  const prompt = existsSync(resolve(dir, "prompt.txt"))
+    ? readInspected(baseDir, `${domain}/prompt.txt`, inspected)
+    : "";
 
   return { domain, rules, prompt };
 }
@@ -111,7 +139,9 @@ export function loadRulePacks(domains: string[], rulesDir?: string): MergedRules
 
   const baseDir = rulesDir ? resolve(rulesDir) : findRulesDir();
 
-  const basePack = loadPack(domainDir(baseDir, "base"), "base");
+  const inspected = getContentPack(baseDir).files;
+
+  const basePack = loadPack(baseDir, "base", inspected);
 
   const domainPacks: LoadedRulePack[] = [];
   for (const domain of domains) {
@@ -124,7 +154,7 @@ export function loadRulePacks(domains: string[], rulesDir?: string): MergedRules
           `Configure domains in aulite.config.yml or via AULITE_DOMAINS env var.`,
       );
     }
-    domainPacks.push(loadPack(dir, domain));
+    domainPacks.push(loadPack(baseDir, domain, inspected));
   }
 
   const allRules = [...basePack.rules];
@@ -185,4 +215,5 @@ export function discoverDomains(rulesDir?: string): DomainInfo[] {
 export function clearRuleCache(): void {
   cache.clear();
   resolvedRulesDir = null;
+  clearContentPackCache();
 }
