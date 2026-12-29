@@ -53,18 +53,32 @@ export async function checkLlmJudge(
       return null;
     }
 
-    const judge: JudgeResponse = JSON.parse(jsonMatch[0]);
+    // The judged text is untrusted and can steer the model's output, so the reply
+    // is validated field by field. A score that is not a finite number would turn
+    // the overall score into NaN and silently disable blocking.
+    const judge = JSON.parse(jsonMatch[0]) as Partial<Record<keyof JudgeResponse, unknown>> | null;
 
+    if (typeof judge !== "object" || judge === null) {
+      logger.warn("LLM Judge returned a non-object response");
+      return null;
+    }
+    if (typeof judge.score !== "number" || !Number.isFinite(judge.score)) {
+      logger.warn("LLM Judge returned an invalid score");
+      return null;
+    }
     if (judge.score <= 0) return null;
 
-    const score = Math.min(10, Math.max(0, judge.score));
+    const score = Math.min(10, judge.score);
+    const articles = Array.isArray(judge.articles)
+      ? judge.articles.filter((a): a is string => typeof a === "string")
+      : [];
 
     return {
       check: "llm-judge",
       riskScore: score,
       riskLevel: scoreToLevel(score),
-      details: judge.reasoning,
-      articleRef: judge.articles.join("; "),
+      details: typeof judge.reasoning === "string" ? judge.reasoning : "",
+      articleRef: articles.join("; "),
     };
   } catch (err) {
     logger.error("LLM Judge failed", { error: String(err) });

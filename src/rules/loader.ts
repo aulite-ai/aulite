@@ -116,6 +116,27 @@ function readInspected(baseDir: string, relPath: string, inspected: Record<strin
   return bytes.toString("utf-8");
 }
 
+/**
+ * Reject rules that would misbehave at evaluation time: a missing pattern
+ * compiles to a regex that matches everything, and a non-numeric score poisons
+ * the overall score.
+ */
+function validateRules(parsed: unknown, domain: string): KeywordRule[] {
+  if (!Array.isArray(parsed)) {
+    throw new Error(`Rule pack "${domain}": rules.yml must contain a list of rules`);
+  }
+  parsed.forEach((rule: unknown, i: number) => {
+    const r = (rule ?? {}) as Record<string, unknown>;
+    if (typeof r.pattern !== "string" || r.pattern.length === 0) {
+      throw new Error(`Rule pack "${domain}": rule #${i + 1} has no pattern`);
+    }
+    if (typeof r.score !== "number" || !Number.isFinite(r.score)) {
+      throw new Error(`Rule pack "${domain}": rule #${i + 1} has an invalid score (must be a number)`);
+    }
+  });
+  return parsed as KeywordRule[];
+}
+
 function loadPack(baseDir: string, domain: string, inspected: Record<string, string>): LoadedRulePack {
   const dir = domainDir(baseDir, domain);
   const rulesPath = resolve(dir, "rules.yml");
@@ -124,7 +145,7 @@ function loadPack(baseDir: string, domain: string, inspected: Record<string, str
     throw new Error(`Rule pack "${domain}" missing rules.yml at ${rulesPath}`);
   }
 
-  const rules = parseYaml(readInspected(baseDir, `${domain}/rules.yml`, inspected)) as KeywordRule[];
+  const rules = validateRules(parseYaml(readInspected(baseDir, `${domain}/rules.yml`, inspected)), domain);
   const prompt = existsSync(resolve(dir, "prompt.txt"))
     ? readInspected(baseDir, `${domain}/prompt.txt`, inspected)
     : "";
