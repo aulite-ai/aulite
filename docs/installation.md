@@ -54,7 +54,7 @@ npm start
 curl http://localhost:3000/health
 
 # Should return:
-# { "status": "ok", "version": "0.7.2", "codename": "Charter", "domains": ["hr"], ... }
+# { "status": "ok", "version": "0.8.0", "codename": "Docket", "domains": ["hr"], ... }
 ```
 
 Open `http://localhost:3000` in a browser to access the dashboard.
