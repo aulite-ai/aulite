@@ -260,7 +260,7 @@ describe("Report statement", () => {
     type: STATEMENT_TYPE, format: 1, report: "art12-audit", from: "2027-01-01", to: "2027-06-30",
     generatedAt: "2027-07-01T08:00:00.000Z",
     chain: { valid: true, entries: 1200, headSequence: 1200, headHash: "a".repeat(64) },
-    anchors: { status: "consistent", published: 12, inclusionVerified: 12, otherKeys: 0 },
+    anchors: { status: "covered", anchoredThrough: 1200, periodThrough: 1200, proven: 12, unproven: 0, otherKeys: 0 },
     periodEntries: 800,
     figures: {
       totalRequests: 800, flaggedRequests: 40, blockedRequests: 3, passedRequests: 760, errorRequests: 0,
@@ -521,7 +521,7 @@ describe("Subscriber certificate in the audit log", () => {
       type: STATEMENT_TYPE, format: 1, report: "art12-audit", from: range.from, to: range.to,
       chain: { valid: true, entries: 3, headSequence: head.sequence, headHash: head.hash },
       // Nothing outside the deployment fixes this chain, and the statement says so.
-      anchors: { status: "none", published: 0, inclusionVerified: 0, otherKeys: 0 },
+      anchors: { status: "none", anchoredThrough: null, periodThrough: 3, proven: 0, unproven: 0, otherKeys: 0 },
       periodEntries: 3,
       certificates: [{ digest: info.digest, entriesWhileValid: 2, entriesAfterExpiry: 0 }],
     });
@@ -554,7 +554,7 @@ describe("Subscriber certificate in the audit log", () => {
     publicKeyPem: deployment.publicKey.export({ type: "spki", format: "pem" }) as string,
   };
 
-  it("states in what it signs that the chain matches its anchors", async () => {
+  it("does not count an anchor it cannot prove to be in the log", async () => {
     auditLog.rememberCertificate(info.digest as string, info.file as CertificateFile);
     auditLog.setSubscriber(stamp);
     auditLog.append(entry);
@@ -564,7 +564,10 @@ describe("Subscriber certificate in the audit log", () => {
     const { statements, signStatement } = signer();
     await render(generateAuditReport(db, range, { ...today, signStatement }));
     expect(statements).toHaveLength(1);
-    expect(statements[0].anchors).toEqual({ status: "consistent", published: 1, inclusionVerified: 0, otherKeys: 0 });
+    // The row says it was published. Without an inclusion proof that is a claim.
+    expect(statements[0].anchors).toEqual({
+      status: "none", anchoredThrough: null, periodThrough: 2, proven: 0, unproven: 1, otherKeys: 0,
+    });
   });
 
   it("does not present an anchor made with another key as the deployment's own", async () => {
@@ -580,7 +583,9 @@ describe("Subscriber certificate in the audit log", () => {
 
     const { statements, signStatement } = signer();
     await render(generateAuditReport(db, range, { ...today, signStatement }));
-    expect(statements[0].anchors).toEqual({ status: "none", published: 0, inclusionVerified: 0, otherKeys: 1 });
+    expect(statements[0].anchors).toEqual({
+      status: "none", anchoredThrough: null, periodThrough: 1, proven: 0, unproven: 0, otherKeys: 1,
+    });
   });
 
   it("states how many entries were recorded after the certificate had expired", async () => {

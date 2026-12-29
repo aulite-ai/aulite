@@ -3,7 +3,9 @@ import { createDoc, header, sectionTitle, paragraph, keyValue, table, footer } f
 import { getOverviewStats, getTopCategories, getTopArticleViolations, getTimeSeries, getProviderStats, getContentPackUsage, getSubscriberUsage, type DateRange } from "./stats.js";
 import { listAnchors, verifyAnchorsAgainstChain } from "../logging/anchor.js";
 import { verifyChain } from "../logging/audit-log.js";
-import { STATEMENT_TYPE, deploymentKeyFingerprint, type CheckOptions, type ReportStatement } from "../attestation/certificate.js";
+import {
+  STATEMENT_TYPE, deploymentKeyFingerprint, type AnchorCoverage, type CheckOptions, type ReportStatement,
+} from "../attestation/certificate.js";
 
 /**
  * Generate an EU AI Act Art. 12 Compliance Audit Report.
@@ -215,11 +217,13 @@ export function generateAuditReport(
     if (anchorCheck.valid && attestation.deploymentKey) {
       // An anchor row vouches for itself with the key stored beside it. Only
       // those made with this deployment's key are the deployment's own word.
+      const through = anchorCheck.provenThrough !== null ? `, through entry ${anchorCheck.provenThrough}` : "";
+      const unproven = anchorCheck.unproven > 0 ? `; ${anchorCheck.unproven} without a proof, not counted` : "";
       const others = anchorCheck.otherKeys > 0 ? `; ${anchorCheck.otherKeys} made with another key, not counted` : "";
       keyValue(
         doc,
         "Made with this deployment's key",
-        `${anchorCheck.byDeploymentKey} published, ${anchorCheck.byDeploymentKeyProven} proven in the log${others}`,
+        `${anchorCheck.proven} proven in the log${through}${unproven}${others}`,
       );
     }
   }
@@ -344,7 +348,20 @@ export function generateAuditReport(
       else count.entriesAfterExpiry += h.entries;
       certified.set(h.stamp.digest, count);
     }
-    const anchored = anchorCheck.byDeploymentKey > 0;
+    // How far the transparency log fixes what this report is generated from.
+    const periodLast = db.prepare(
+      "SELECT MAX(sequence) as last FROM audit_entries WHERE timestamp >= @from AND timestamp <= @to",
+    ).get({ from: range.from, to: range.to }) as { last: number | null };
+    const periodThrough = periodLast.last ?? 0;
+    const anchoredThrough = anchorCheck.provenThrough;
+    const coverage: AnchorCoverage = {
+      status: anchoredThrough === null ? "none" : anchoredThrough >= periodThrough ? "covered" : "partial",
+      anchoredThrough,
+      periodThrough,
+      proven: anchorCheck.proven,
+      unproven: anchorCheck.unproven,
+      otherKeys: anchorCheck.otherKeys,
+    };
 
     if (shown.size > 0 && attestation.signStatement && head && datedPeriod) {
       const signed = attestation.signStatement({
@@ -355,12 +372,7 @@ export function generateAuditReport(
         to: range.to,
         generatedAt: new Date().toISOString(),
         chain: { valid: chain.valid, entries: chain.entriesChecked, headSequence: head.sequence, headHash: head.entry_hash },
-        anchors: {
-          status: anchored ? "consistent" : "none",
-          published: anchorCheck.byDeploymentKey,
-          inclusionVerified: anchorCheck.byDeploymentKeyProven,
-          otherKeys: anchorCheck.otherKeys,
-        },
+        anchors: coverage,
         periodEntries: holders.reduce((sum, h) => sum + h.entries, 0),
         figures: overview,
         certificates: [...certified.values()].sort((a, b) => a.digest.localeCompare(b.digest)),
@@ -378,11 +390,17 @@ export function generateAuditReport(
         "not repeated in the statement is not signed; it can be recomputed from the audit log the " +
         "statement points at.",
       );
-      if (!anchored) {
+      if (coverage.status === "none") {
         paragraph(doc,
-          "No anchor made with this deployment's key fixes this chain in a transparency log, and the " +
-          "statement says so. Without one, whoever can write to the audit database can rewrite the " +
-          "chain and leave no trace.",
+          "No anchor made with this deployment's key and proven in a transparency log fixes this chain, " +
+          "and the statement says so. Without one, whoever can write to the audit database can rewrite " +
+          "the chain and leave no trace.",
+        );
+      } else if (coverage.status === "partial") {
+        paragraph(doc,
+          `The latest anchor proven in the transparency log covers the chain through entry ${anchoredThrough}. ` +
+          `The period of this report runs through entry ${periodThrough}: the entries after the anchor are ` +
+          "not yet fixed by the log, and the statement says so.",
         );
       }
       material.push(

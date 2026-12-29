@@ -347,6 +347,29 @@ const STATEMENT_CONTEXT = "aulite-report-statement-v1\n";
 
 export const STATEMENT_TYPE = "aulite-report-statement";
 
+/**
+ * How far anchors fix the audit chain of a report. Only an anchor made with
+ * the deployment key, matching the chain, whose inclusion in the transparency
+ * log was proven when the report was generated counts.
+ *
+ * covered — such an anchor covers the last entry of the report's period
+ * partial — such anchors exist, and entries of the period were written after the latest
+ * none    — there is no such anchor
+ */
+export interface AnchorCoverage {
+  status: "none" | "partial" | "covered";
+  /** Sequence of the last entry covered by a counted anchor; null if none. */
+  anchoredThrough: number | null;
+  /** Sequence of the last entry in the period of the report. */
+  periodThrough: number;
+  /** Counted anchors. */
+  proven: number;
+  /** Anchors made with the deployment key and recorded as published, with no proof to check. Not counted. */
+  unproven: number;
+  /** Anchors made with any other key. They match the chain; not counted. */
+  otherKeys: number;
+}
+
 /** The headline figures of a report: what its overview and risk distribution print. */
 export interface ReportFigures {
   totalRequests: number;
@@ -373,16 +396,8 @@ export interface ReportStatement {
   generatedAt: string;
   /** The audit chain as verified for this report. */
   chain: { valid: boolean; entries: number; headSequence: number; headHash: string };
-  /**
-   * The anchors of the chain, compared with the chain for this report.
-   * "none": no anchor made with this deployment's key was published to a
-   * transparency log, so nothing outside the deployment fixes the chain.
-   * `published` counts anchors signed with the deployment key that match the
-   * chain; `inclusionVerified`, those of them whose inclusion in the log was
-   * proven offline; `otherKeys`, anchors signed with any other key, which
-   * match the chain and are not vouched for.
-   */
-  anchors: { status: "none" | "consistent"; published: number; inclusionVerified: number; otherKeys: number };
+  /** How far a public transparency log fixes the chain: see {@link AnchorCoverage}. */
+  anchors: AnchorCoverage;
   /** Audit entries in the period of the report. */
   periodEntries: number;
   /** The figures of the period as the report prints them in sections 1 and 2. */

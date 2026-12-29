@@ -6,6 +6,11 @@ import { initDatabase } from "../src/logging/schema.js";
 import { AuditLog } from "../src/logging/audit-log.js";
 import { Anchorer, verifyAnchorsAgainstChain, type SigningKey } from "../src/logging/anchor.js";
 import { extractPublicKeyFromBody } from "../src/logging/rekor.js";
+import {
+  checkCertificate, issueCertificate, signReportStatement, subscriberStamp, type CertificateFile, type ReportStatement,
+} from "../src/attestation/certificate.js";
+import { generateContentKeyPair } from "../src/rules/content-pack.js";
+import { generateAuditReport } from "../src/reporting/audit-report.js";
 
 // The Merkle proof itself is tested against a real log entry in anchor.test.ts.
 // Here every proof is taken as good, to test what is checked beside it.
@@ -69,7 +74,7 @@ describe("Anchors and the deployment key", () => {
 
     const result = verifyAnchorsAgainstChain(db, { deploymentKey: spki(deployment) });
     expect(result).toMatchObject({
-      valid: true, anchorsChecked: 1, inclusionValid: 1, byDeploymentKey: 1, byDeploymentKeyProven: 1, otherKeys: 0,
+      valid: true, anchorsChecked: 1, inclusionValid: 1, proven: 1, provenThrough: 3, unproven: 0, otherKeys: 0,
     });
   });
 
@@ -79,19 +84,50 @@ describe("Anchors and the deployment key", () => {
     await new Anchorer(db, auditLog, someoneElse, { fetchImpl: log({ withProof: true }) }).anchorNow();
 
     const result = verifyAnchorsAgainstChain(db, { deploymentKey: spki(deployment) });
-    expect(result).toMatchObject({ valid: true, anchorsChecked: 1, byDeploymentKey: 0, byDeploymentKeyProven: 0, otherKeys: 1 });
+    expect(result).toMatchObject({ valid: true, anchorsChecked: 1, proven: 0, provenThrough: null, unproven: 0, otherKeys: 1 });
   });
 
   it("counts nothing as the deployment's own when it is not told the deployment key", async () => {
     await new Anchorer(db, auditLog, deployment, { fetchImpl: log() }).anchorNow();
-    expect(verifyAnchorsAgainstChain(db)).toMatchObject({ valid: true, anchorsChecked: 1, byDeploymentKey: 0, otherKeys: 0 });
+    expect(verifyAnchorsAgainstChain(db)).toMatchObject({ valid: true, anchorsChecked: 1, proven: 0, unproven: 0, otherKeys: 0 });
   });
 
   it("does not count an anchor as proven in the log without an inclusion proof", async () => {
     await new Anchorer(db, auditLog, deployment, { fetchImpl: log() }).anchorNow();
     expect(verifyAnchorsAgainstChain(db, { deploymentKey: spki(deployment) })).toMatchObject({
-      valid: true, byDeploymentKey: 1, byDeploymentKeyProven: 0,
+      valid: true, proven: 0, provenThrough: null, unproven: 1,
     });
+  });
+
+  it("is not moved by a row that calls itself published", async () => {
+    // A checkpoint that never reached the log, relabelled in the database.
+    await new Anchorer(db, auditLog, deployment, { fetchImpl: unreachable }).anchorNow();
+    db.prepare("UPDATE anchors SET status = 'anchored', rekor_uuid = 'made-up', rekor_log_index = 1").run();
+
+    expect(verifyAnchorsAgainstChain(db, { deploymentKey: spki(deployment) })).toMatchObject({
+      valid: true, proven: 0, provenThrough: null, unproven: 1,
+    });
+  });
+
+  it("counts an anchored chain head once, however many rows repeat it", async () => {
+    await new Anchorer(db, auditLog, deployment, { fetchImpl: log({ withProof: true }) }).anchorNow();
+    const columns = (db.prepare("SELECT name FROM pragma_table_info('anchors')").all() as { name: string }[])
+      .map((c) => c.name).filter((name) => name !== "id");
+    db.exec(`INSERT INTO anchors (id, ${columns.join(", ")}) SELECT 'copy-' || id, ${columns.join(", ")} FROM anchors`);
+
+    const result = verifyAnchorsAgainstChain(db, { deploymentKey: spki(deployment) });
+    expect(result.anchorsChecked).toBe(2);
+    expect(result.proven).toBe(1);
+  });
+
+  it("says how far the proven anchors reach", async () => {
+    const anchorer = new Anchorer(db, auditLog, deployment, { fetchImpl: log({ withProof: true }) });
+    await anchorer.anchorNow();
+    auditLog.append({ requestBody: "later", responseBody: "later", provider: "openai", model: "gpt-4" });
+    expect(verifyAnchorsAgainstChain(db, { deploymentKey: spki(deployment) })).toMatchObject({ proven: 1, provenThrough: 3 });
+
+    await anchorer.anchorNow();
+    expect(verifyAnchorsAgainstChain(db, { deploymentKey: spki(deployment) })).toMatchObject({ proven: 2, provenThrough: 4 });
   });
 
   it("rejects a log entry that was made with another key than the anchor", async () => {
@@ -104,7 +140,7 @@ describe("Anchors and the deployment key", () => {
     const result = verifyAnchorsAgainstChain(db, { deploymentKey: spki(deployment) });
     expect(result.valid).toBe(false);
     expect(result.problems[0]).toContain("another key");
-    expect(result.byDeploymentKey).toBe(0);
+    expect(result.proven).toBe(0);
   });
 
   it("checks a checkpoint that never reached the log", async () => {
@@ -123,6 +159,72 @@ describe("Anchors and the deployment key", () => {
     db.prepare("UPDATE anchors SET status = 'failed'").run();
 
     expect(verifyAnchorsAgainstChain(db).valid).toBe(false);
+  });
+});
+
+describe("What a report states about its anchors", () => {
+  let db: Database.Database;
+  let auditLog: AuditLog;
+  const publisher = generateContentKeyPair();
+  const attestation = { trustedKeys: [publisher.publicKeyPem], deploymentKey: spki(deployment) };
+  const certificate = checkCertificate(
+    issueCertificate(
+      {
+        serial: "AUL-TEST-1", subscriber: "Example GmbH", subscriberId: null, plan: "team",
+        issuedAt: "2020-01-01", validUntil: "2099-12-31", deploymentKey: spki(deployment),
+      },
+      publisher.privateKeyPem,
+    ),
+    attestation,
+  );
+  const range = { from: "2000-01-01", to: "2100-01-01" };
+  const entry = { requestBody: "req", responseBody: "res", provider: "openai", model: "gpt-4" };
+
+  beforeEach(() => {
+    db = initDatabase(":memory:");
+    auditLog = new AuditLog(db);
+    auditLog.rememberCertificate(certificate.digest as string, certificate.file as CertificateFile);
+    auditLog.setSubscriber(subscriberStamp(certificate));
+    auditLog.append(entry);
+    auditLog.append(entry);
+  });
+  afterEach(() => { db.close(); });
+
+  async function statementOf(): Promise<ReportStatement> {
+    const statements: ReportStatement[] = [];
+    const pdf = generateAuditReport(db, range, {
+      ...attestation,
+      signStatement: (statement) => {
+        statements.push(statement);
+        return signReportStatement(statement, deployment.privateKey);
+      },
+    });
+    pdf.on("data", () => {});
+    await new Promise((done) => pdf.on("end", done));
+    expect(statements).toHaveLength(1);
+    return statements[0];
+  }
+
+  it("is covered when a proven anchor reaches the last entry of the period", async () => {
+    await new Anchorer(db, auditLog, deployment, { fetchImpl: log({ withProof: true }) }).anchorNow();
+    expect((await statementOf()).anchors).toEqual({
+      status: "covered", anchoredThrough: 2, periodThrough: 2, proven: 1, unproven: 0, otherKeys: 0,
+    });
+  });
+
+  it("is partial when entries were written after the latest proven anchor", async () => {
+    await new Anchorer(db, auditLog, deployment, { fetchImpl: log({ withProof: true }) }).anchorNow();
+    auditLog.append(entry);
+    expect((await statementOf()).anchors).toEqual({
+      status: "partial", anchoredThrough: 2, periodThrough: 3, proven: 1, unproven: 0, otherKeys: 0,
+    });
+  });
+
+  it("is none when the only anchor was made with another key", async () => {
+    await new Anchorer(db, auditLog, someoneElse, { fetchImpl: log({ withProof: true }) }).anchorNow();
+    expect((await statementOf()).anchors).toEqual({
+      status: "none", anchoredThrough: null, periodThrough: 2, proven: 0, unproven: 0, otherKeys: 1,
+    });
   });
 });
 

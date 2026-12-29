@@ -61,14 +61,18 @@ export interface AnchorVerifyResult {
   inclusionChecked: number;
   inclusionValid: number;
   /**
-   * Published anchors without a problem that were signed with the deployment
-   * key given to the check. Only these are the deployment's own word; an
-   * anchor row vouches for itself with whatever key is stored beside it.
+   * Anchors made with the deployment key given to the check whose inclusion
+   * in the transparency log was proven offline. Only these count as
+   * published: that a row calls itself anchored is a column in the database,
+   * and a row vouches for itself with whatever key is stored beside it.
+   * Counted per anchored chain head, not per row.
    */
-  byDeploymentKey: number;
-  /** Of those, the ones whose inclusion in the transparency log was proven offline. */
-  byDeploymentKeyProven: number;
-  /** Anchors and checkpoints signed with any other key. Counted only when a deployment key is given. */
+  proven: number;
+  /** Sequence of the last entry such an anchor covers; null when there is none. */
+  provenThrough: number | null;
+  /** Anchors made with the deployment key and recorded as published, with no proof to check. */
+  unproven: number;
+  /** Anchors and checkpoints made with any other key. Counted only when a deployment key is given. */
   otherKeys: number;
   problems: string[];
 }
@@ -198,9 +202,10 @@ export function verifyAnchorsAgainstChain(db: Database.Database, options: Anchor
   let checkpointsChecked = 0;
   let inclusionChecked = 0;
   let inclusionValid = 0;
-  let byDeploymentKey = 0;
-  let byDeploymentKeyProven = 0;
-  let otherKeys = 0;
+  const provenHeads = new Set<string>();
+  const unprovenHeads = new Set<string>();
+  const otherHeads = new Set<string>();
+  let provenThrough: number | null = null;
 
   for (const r of rows) {
     const seq = r.anchored_sequence;
@@ -254,12 +259,15 @@ export function verifyAnchorsAgainstChain(db: Database.Database, options: Anchor
 
     if (problems.length > before || !options.deploymentKey) continue;
     if (signer !== options.deploymentKey) {
-      otherKeys++;
+      otherHeads.add(`${signer}:${r.artifact_sha256}`);
+    } else if (proven) {
+      provenHeads.add(r.artifact_sha256);
+      if (provenThrough === null || seq > provenThrough) provenThrough = seq;
     } else if (r.status === "anchored") {
-      byDeploymentKey++;
-      if (proven) byDeploymentKeyProven++;
+      unprovenHeads.add(r.artifact_sha256);
     }
   }
+  for (const head of provenHeads) unprovenHeads.delete(head);
 
   return {
     valid: problems.length === 0,
@@ -267,9 +275,10 @@ export function verifyAnchorsAgainstChain(db: Database.Database, options: Anchor
     checkpointsChecked,
     inclusionChecked,
     inclusionValid,
-    byDeploymentKey,
-    byDeploymentKeyProven,
-    otherKeys,
+    proven: provenHeads.size,
+    provenThrough,
+    unproven: unprovenHeads.size,
+    otherKeys: otherHeads.size,
     problems,
   };
 }
