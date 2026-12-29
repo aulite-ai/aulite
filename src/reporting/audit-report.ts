@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import { createDoc, header, sectionTitle, paragraph, keyValue, table, footer } from "./pdf.js";
 import { getOverviewStats, getTopCategories, getTopArticleViolations, getTimeSeries, getProviderStats, getContentPackUsage, getSubscriberUsage, type DateRange } from "./stats.js";
+import { DETECTION_NOTE, REFERENCE_NOTE, REGULATION, RETENTION } from "./legal.js";
 import { listAnchors, verifyAnchorsAgainstChain } from "../logging/anchor.js";
 import { verifyChain } from "../logging/audit-log.js";
 import {
@@ -51,16 +52,17 @@ export function generateAuditReport(
   );
 
   paragraph(doc,
-    "This report provides evidence of continuous automated monitoring of AI system interactions " +
-    "in accordance with Art. 12 of the EU AI Act (Regulation 2024/1689). All entries are stored " +
-    "in a tamper-evident, hash-chained audit trail (SHA-256).",
+    `Art. 12 of the EU AI Act (${REGULATION}) requires high-risk AI systems to allow for the automatic ` +
+    "recording of events over their lifetime. This report summarises the log that Aulite keeps of the AI " +
+    "interactions routed through it. The entries are stored in a tamper-evident, hash-chained audit trail " +
+    "(SHA-256).",
   );
 
   sectionTitle(doc, "1. Monitoring Overview");
 
   keyValue(doc, "Report Period", `${range.from} — ${range.to}`);
   keyValue(doc, "Total Requests Monitored", overview.totalRequests);
-  keyValue(doc, "Requests with Compliance Flags", overview.flaggedRequests);
+  keyValue(doc, "Requests Flagged", overview.flaggedRequests);
   keyValue(doc, "Requests Blocked (Enforcing Mode)", overview.blockedRequests);
   keyValue(doc, "Clean Requests", overview.passedRequests);
   keyValue(doc, "Average Risk Score", `${overview.avgRiskScore} / 10`);
@@ -72,7 +74,8 @@ export function generateAuditReport(
     : 0;
   keyValue(doc, "Detection Rate", `${mitigationRate}% of requests flagged for review`);
 
-  sectionTitle(doc, "2. Risk Distribution (Art. 9 — Risk Management)");
+  sectionTitle(doc, "2. Risk Distribution");
+  paragraph(doc, "The levels are Aulite's own scale. They are not the risk categories of the EU AI Act.");
 
   const riskRows = Object.entries(overview.riskDistribution)
     .sort(([, a], [, b]) => b - a)
@@ -89,7 +92,8 @@ export function generateAuditReport(
     paragraph(doc, "No requests recorded in this period.");
   }
 
-  sectionTitle(doc, "3. Top Violation Categories");
+  sectionTitle(doc, "3. Detections by Category");
+  paragraph(doc, DETECTION_NOTE);
 
   if (topCategories.length > 0) {
     const catRows = topCategories.map((c) => [
@@ -98,15 +102,15 @@ export function generateAuditReport(
       String(c.avgScore),
       c.articleRef ?? "—",
     ]);
-    table(doc, ["Category", "Occurrences", "Avg Score", "Article Reference"], catRows, [130, 80, 70, 215]);
+    table(doc, ["Category", "Detections", "Avg Score", "Related provision"], catRows, [155, 60, 55, 225]);
   } else {
-    paragraph(doc, "No violations detected in this period.");
+    paragraph(doc, "No detections in this period.");
   }
 
-  sectionTitle(doc, "4. EU AI Act Article Violations");
+  sectionTitle(doc, "4. Detections by Related Provision");
   paragraph(doc,
-    "Breakdown of detected compliance risks mapped to specific articles of the EU AI Act, " +
-    "EU anti-discrimination directives, and GDPR.",
+    "The same detections by the provision of the EU AI Act, the GDPR, EU anti-discrimination law or another " +
+    `act that the matched rule relates to. ${REFERENCE_NOTE}`,
   );
 
   if (topArticles.length > 0) {
@@ -115,9 +119,9 @@ export function generateAuditReport(
       String(a.count),
       String(a.avgScore),
     ]);
-    table(doc, ["Article / Directive", "Occurrences", "Avg Score"], artRows, [280, 110, 105]);
+    table(doc, ["Related provision", "Detections", "Avg Score"], artRows, [280, 110, 105]);
   } else {
-    paragraph(doc, "No article-specific violations detected.");
+    paragraph(doc, "No detections in this period.");
   }
 
   sectionTitle(doc, "5. Monitoring Activity Timeline");
@@ -148,7 +152,7 @@ export function generateAuditReport(
     paragraph(doc, "No provider data recorded.");
   }
 
-  sectionTitle(doc, "7. Audit Trail Integrity (Art. 12 Compliance)");
+  sectionTitle(doc, "7. Audit Trail Integrity");
   paragraph(doc,
     "All audit entries are stored with SHA-256 hash chain verification. Each entry contains " +
     "the hash of the previous entry, creating a tamper-evident chain of custody. The integrity " +
@@ -168,8 +172,8 @@ export function generateAuditReport(
       : `BROKEN at entry ${chain.brokenAt} — the audit trail was altered or is damaged`,
   );
   keyValue(doc, "Hash Algorithm", "SHA-256");
-  keyValue(doc, "Storage Format", "Append-only SQLite with WAL mode");
-  keyValue(doc, "Retention Policy", "Per Art. 26(6): minimum 6 months; Art. 11: technical docs 10 years");
+  keyValue(doc, "Storage Format", "SQLite, kept by the operator of the proxy");
+  keyValue(doc, "Statutory Retention", RETENTION);
 
   sectionTitle(doc, "8. External Transparency-Log Anchoring");
 
