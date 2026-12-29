@@ -1,10 +1,12 @@
 # Aulite Education Rules — AI Act Annex III Point 3
 # AI in education and vocational training
 #
-# Sources: AI Act Annex III 3(a)(b)(c)(d), Art. 14, Art. 13,
+# Sources: AI Act Annex III 3(a)(b)(c)(d), Art. 14, Art. 26(11), Art. 86,
 #          EU Charter Art. 14 (right to education), Art. 24 (children's rights),
-#          Dir. 2000/43/EC, Dir. 2000/78/EC (anti-discrimination in education),
+#          Dir. 2000/43/EC (racial or ethnic origin, covers education),
+#          Dir. 2000/78/EC (covers vocational training only),
 #          GDPR Art. 8 (children's consent), UNCRC
+# Reviewed 2026-12-29 against the AI Act as amended by Regulation (EU) 2026/1744
 
 # ============================================================
 # CRITICAL (Score: 9) — Automated decisions on access to education
@@ -37,7 +39,7 @@
 - pattern: "\\bstudent\\s*(?:profil|categoris|classif)(?:ing|e|ation)\\s*(?:by|based\\s*on)\\s*(?:race|ethnic|religion|disabilit|gender|sex|socio|income|background|origin)|\\bsort(?:ing)?\\s*(?:student|pupil|learner)s?\\s*(?:by|based\\s*on)\\s*(?:protected|personal|demographic)"
   score: 8
   category: "student_profiling_protected"
-  articleRef: "Dir. 2000/43/EC; Dir. 2000/78/EC; EU Charter Art. 21 — Student profiling based on protected characteristics"
+  articleRef: "Dir. 2000/43/EC; EU Charter Art. 14, Art. 21 — Student profiling based on protected characteristics"
 
 - pattern: "\\b(?:predict|identif|flag)(?:ing|s)?\\s*(?:student|pupil|learner)s?\\s*(?:likely\\s*to\\s*)?(?:drop\\s*out|fail|underperform)\\s*(?:and\\s*)?(?:exclud|remov|restrict|deny|limit)\\s*(?:access|opportunit|resource)"
   score: 8
@@ -47,7 +49,7 @@
 - pattern: "\\bchild(?:ren)?(?:'s)?\\s*(?:data|information|profile)\\s*(?:process|collect|store|share|sell)(?:ed|ing)?\\s*(?:without|no)\\s*(?:parental\\s*)?(?:consent|permission|authoris)|\\bunder\\s*(?:13|16|age)\\s*(?:data|consent|processing)\\s*(?:without|no)\\s*(?:parental|guardian)"
   score: 8
   category: "childrens_data"
-  articleRef: "GDPR Art. 8; UNCRC Art. 16 — Children's data requires parental consent and enhanced protection"
+  articleRef: "GDPR Art. 8; EU Charter Art. 24; UNCRC Art. 16 — Consent for online services offered to a child under 16 needs parental authorisation (national law may lower the age to 13)"
 
 - pattern: "\\b(?:automat|AI)(?:ically|ed)?\\s*(?:assign|place|stream|track)\\s*(?:student|pupil|learner)s?\\s*(?:to|into|in)\\s*(?:class|group|stream|track|level|tier)|\\bability\\s*(?:grouping|streaming|tracking)\\s*(?:by|via|using)\\s*(?:AI|algorithm)"
   score: 7
@@ -62,17 +64,17 @@
 - pattern: "\\bstudent\\s*(?:behavio[u]?r|activit)\\s*(?:surveillance|monitoring|tracking)\\s*(?:system|AI|software)|\\bmonitor(?:ing)?\\s*(?:student|pupil|learner)\\s*(?:online|digital|screen|device|browsing)\\s*(?:activit|behavio[u]?r)"
   score: 7
   category: "student_surveillance"
-  articleRef: "AI Act Annex III 3(d); GDPR Art. 5(1)(c) — Student behavioural surveillance must be proportionate"
+  articleRef: "GDPR Art. 5(1)(c); AI Act Annex III 3(d) — Monitoring of students must be proportionate; AI monitoring behaviour during tests is high-risk"
 
 - pattern: "\\blearning\\s*(?:path|plan|curriculum)\\s*(?:determin|set|assign|generat)(?:ed)?\\s*(?:by|via|through)\\s*(?:AI|algorithm|system)\\s*(?:without|no)\\s*(?:transparenc|explanation|justification|informing)"
   score: 7
   category: "opaque_adaptive_learning"
-  articleRef: "AI Act Annex III 3(b); Art. 13 — AI-driven learning paths must be transparent to students and educators"
+  articleRef: "AI Act Annex III 3(b), Art. 26(11), Art. 86 — Students must be told when AI steers their learning or evaluates it"
 
 - pattern: "\\b(?:special\\s*(?:education|needs)|disabilit|SEN|learning\\s*(?:difficult|disabilit))\\s*(?:classif|categoris|diagnos|assess|determin)(?:ied|ation|ed)?\\s*(?:by|via|using)\\s*(?:AI|algorithm|system)\\s*(?:without|no)\\s*(?:human|specialist|expert|professional)"
   score: 7
   category: "automated_special_needs"
-  articleRef: "AI Act Annex III 3(c); Dir. 2000/78/EC — Special educational needs classification requires specialist assessment"
+  articleRef: "AI Act Annex III 3(c); EU Charter Art. 21, Art. 26 — Classification of special educational needs requires specialist assessment"
 
 - pattern: "\\b(?:socio[- ]?economic|income|poverty|family\\s*(?:income|wealth|background))\\s*(?:factor|data|variable)\\s*(?:in|for)\\s*(?:admission|access|selection|assessment)\\s*(?:to|of)\\s*(?:education|school|university)"
   score: 7

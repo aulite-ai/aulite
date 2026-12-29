@@ -14,7 +14,8 @@ Additionally analyze for these HR/employment-specific risks:
    - Automation bias: AI output framed as definitive rather than advisory
    - No mechanism for candidates to contest decisions
 
-3. TRANSPARENCY (AI Act Art. 13, GDPR Recital 71):
+3. TRANSPARENCY (AI Act Art. 26(7), 26(11), Art. 86, GDPR Recital 71):
+   - Workers and candidates not told that a high-risk AI system is used
    - Decisions without articulable reasoning
    - Opaque scoring without explanation of criteria
    - Vague justifications ("not a good fit", "gut feeling")
@@ -23,8 +24,8 @@ Additionally analyze for these HR/employment-specific risks:
    - Special category data being processed without legal basis
    - Disproportionate data collection beyond what's necessary
 
-5. EMPLOYMENT LIFECYCLE (AI Act Annex III Point 4(b)):
+5. EMPLOYMENT LIFECYCLE (AI Act Annex III Point 4(a) recruitment and selection, 4(b) work relationships):
    - AI used for promotion/termination decisions without oversight
    - Task allocation based on personal traits or behaviour
    - Performance/behaviour monitoring and surveillance
-   - Platform Work Directive 2024/2831: processing emotional/psychological state data of workers is prohibited
+   - Platform Work Directive 2024/2831: digital labour platforms must not process data on the emotional or psychological state of workers (Art. 7(1)(a))

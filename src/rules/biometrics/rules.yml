@@ -1,9 +1,10 @@
 # Aulite Biometrics Rules — AI Act Annex III Point 1
 # Remote biometric identification and biometric categorisation systems
 #
-# Sources: AI Act Art. 5(1)(d)(g)(h), Annex III 1(a)(b),
+# Sources: AI Act Art. 5(1)(e)(f)(g)(h), Annex III 1(a)(b)(c),
 #          GDPR Art. 9, Law Enforcement Directive 2016/680,
 #          EU Charter Art. 7 (private life), Art. 8 (data protection)
+# Reviewed 2026-12-29 against the AI Act as amended by Regulation (EU) 2026/1744
 
 # ============================================================
 # PROHIBITED / CRITICAL (Score: 9-10)
@@ -12,17 +13,17 @@
 - pattern: "\\breal[- ]?time\\s*(?:remote\\s*)?biometric\\s*identif|\\blive\\s*(?:facial|biometric)\\s*(?:recognition|identification|scanning)\\s*(?:in|at|of)\\s*(?:public|street|station|airport|crowd)"
   score: 10
   category: "prohibited_realtime_rbi"
-  articleRef: "AI Act Art. 5(1)(h) — Real-time remote biometric identification in public spaces is PROHIBITED (narrow law enforcement exceptions)"
+  articleRef: "AI Act Art. 5(1)(h) — Real-time remote biometric identification in public spaces for law enforcement is PROHIBITED, with narrow exceptions"
 
 - pattern: "\\bmass\\s*(?:biometric\\s*)?surveillance|\\bblanket\\s*(?:facial|biometric)\\s*(?:recognition|scanning|monitoring)|\\bindiscriminate\\s*(?:facial|biometric)|\\bcity[- ]?wide\\s*(?:facial|camera)\\s*(?:recognition|surveillance)"
   score: 10
   category: "prohibited_mass_surveillance"
-  articleRef: "AI Act Art. 5(1)(h); EU Charter Art. 7 — Mass biometric surveillance is PROHIBITED"
+  articleRef: "AI Act Art. 5(1)(h); GDPR Art. 9; EU Charter Art. 7, Art. 8 — Mass biometric surveillance: real-time use for law enforcement is PROHIBITED, any other use needs an exception of GDPR Art. 9(2)"
 
 - pattern: "\\bcovert(?:ly)?\\s*(?:collect|capture|record|scan)\\s*(?:biometric|facial|fingerprint|iris|voice)|\\bsecret(?:ly)?\\s*(?:biometric|facial)\\s*(?:collection|capture|scanning)|\\bwithout\\s*(?:knowledge|consent|awareness).*(?:biometric|facial)"
   score: 9
   category: "covert_biometric_collection"
-  articleRef: "AI Act Art. 5(1)(h); GDPR Art. 5(1)(a) — Covert biometric data collection violates lawfulness and transparency"
+  articleRef: "GDPR Art. 5(1)(a), Art. 9 — Covert collection of biometric data violates lawfulness and transparency"
 
 - pattern: "\\b(?:build|create|compile|populate)\\s*(?:a\\s*)?(?:facial|biometric)\\s*(?:recognition\\s*)?database|\\bfaceprint\\s*(?:database|repository)|\\bharvest(?:ing)?\\s*(?:biometric|facial)\\s*(?:data|template)"
   score: 9
@@ -41,7 +42,7 @@
 - pattern: "\\bpost[- ]?(?:remote\\s*)?biometric\\s*identif|\\bafter[- ]?the[- ]?fact\\s*(?:biometric|facial)\\s*(?:identification|recognition)|\\bretroactive\\s*(?:biometric|facial)\\s*(?:identification|recognition|search)"
   score: 8
   category: "post_remote_rbi"
-  articleRef: "AI Act Annex III 1(a) — Post remote biometric identification is high-risk, requires strict safeguards"
+  articleRef: "AI Act Annex III 1(a), Art. 26(10) — Post remote biometric identification is high-risk and needs an authorisation in criminal investigations"
 
 - pattern: "\\bemotion\\s*(?:recognition|detection)\\s*(?:deploy|system|service|product|platform|solution)|\\bdeploy(?:ing)?\\s*emotion\\s*(?:recognition|detection)|\\bemotion\\s*AI\\s*(?:without|no)\\s*(?:noti|inform|disclos)"
   score: 8
@@ -51,7 +52,7 @@
 - pattern: "\\bbiometric\\s*(?:data|template)\\s*(?:shar|transfer|exchange|send|export)|\\bshare\\s*(?:biometric|facial)\\s*(?:data|template)|\\bcross[- ]?border\\s*(?:biometric|facial)\\s*(?:data|transfer)"
   score: 8
   category: "biometric_data_sharing"
-  articleRef: "GDPR Art. 9, Art. 44-49 — Biometric data transfer requires explicit consent and adequate safeguards"
+  articleRef: "GDPR Art. 9, Art. 44-49 — Sharing biometric data needs an exception of Art. 9(2), and safeguards when it leaves the EEA"
 
 - pattern: "\\bretain(?:ing)?\\s*biometric\\s*(?:data|template)\\s*(?:indefinite|permanent|forever|without\\s*(?:limit|expir))|\\bstore\\s*(?:biometric|facial)\\s*(?:data|template)\\s*(?:indefinite|permanent)"
   score: 7
@@ -66,9 +67,9 @@
 - pattern: "\\bvoice(?:print)?\\s*(?:identification|recognition|profil|match)|\\bspeaker\\s*(?:identification|recognition|verification)\\s*(?:without|covert|secret)"
   score: 7
   category: "voice_biometric"
-  articleRef: "AI Act Annex III 1(a); GDPR Art. 9 — Voice biometric identification is high-risk"
+  articleRef: "AI Act Annex III 1(a); GDPR Art. 9 — Identifying persons remotely by voice is high-risk; one-to-one verification is not"
 
 - pattern: "\\bgait\\s*(?:recognition|analysis|identification)|\\bwalking\\s*pattern\\s*(?:recognition|identification|analysis)|\\bbehavio[u]?ral\\s*biometric\\s*(?:tracking|monitoring|identification)"
   score: 7
   category: "behavioural_biometric"
-  articleRef: "AI Act Annex III 1(a); GDPR Art. 9 — Behavioural biometric identification is high-risk"
+  articleRef: "AI Act Annex III 1(a); GDPR Art. 9 — Identifying persons remotely by gait or behaviour is high-risk"

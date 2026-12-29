@@ -1,10 +1,11 @@
 # Aulite Justice Rules — AI Act Annex III Point 8
 # AI in administration of justice and democratic processes
 #
-# Sources: AI Act Annex III 8(a)(b),
+# Sources: AI Act Annex III 8(a) (judicial authorities and dispute resolution), 8(b) (elections),
 #          EU Charter Art. 47 (effective remedy/fair trial), Art. 48 (presumption of innocence),
 #          ECHR Art. 6 (right to fair trial), Art. 13 (effective remedy),
-#          Recommendation CM/Rec(2020)1 of the Council of Europe (CEPEJ Ethical Charter)
+#          CEPEJ European Ethical Charter on the use of AI in judicial systems (Council of Europe, 2018)
+# Reviewed 2026-12-29 against the AI Act as amended by Regulation (EU) 2026/1744
 
 # ============================================================
 # CRITICAL (Score: 9-10) — Threats to fair trial / judicial independence
@@ -23,12 +24,12 @@
 - pattern: "\\b(?:AI|automat|algorithm)(?:ic|ically|ed)?\\s*(?:sentence|sentencing|condemn|punish)(?:ing|ed)?\\s*(?:recommendation|suggestion|proposal|guidance|decision)\\s*(?:as\\s*)?(?:final|binding|definitive|mandatory)"
   score: 9
   category: "binding_sentencing"
-  articleRef: "AI Act Annex III 8(a); EU Charter Art. 47, Art. 49(3) — Binding AI sentencing violates right to individualised punishment"
+  articleRef: "AI Act Annex III 8(a); EU Charter Art. 47, Art. 49(3) — Binding AI sentencing endangers the right to a judge and the proportionality of penalties"
 
 - pattern: "\\b(?:judicial|court|legal)\\s*(?:profil|categoris|predict)(?:ing|ation|ed)?\\s*(?:based\\s*on|by|using)\\s*(?:demographic|race|ethnic|gender|sex|nationality|religion|socio|income|background)"
   score: 9
   category: "judicial_demographic_profiling"
-  articleRef: "EU Charter Art. 21, Art. 47; CEPEJ Ethical Charter Principle 4 — Judicial profiling based on demographics violates non-discrimination and fair trial"
+  articleRef: "EU Charter Art. 21, Art. 47; CEPEJ Ethical Charter Principle 2 — Judicial profiling based on demographics violates non-discrimination and fair trial"
 
 # ============================================================
 # HIGH (Score: 7-8) — High-risk judicial AI uses
@@ -42,7 +43,7 @@
 - pattern: "\\brecidivism\\s*(?:risk|predict|scor|assess|probabil)(?:ion|ing|ity|ment|ed)?\\s*(?:in|for|during)\\s*(?:sentencing|parole|probation|bail|judicial|court|legal)"
   score: 8
   category: "recidivism_judicial"
-  articleRef: "AI Act Annex III 8(a); Art. 5(1)(d) — Recidivism prediction in judicial proceedings is high-risk/potentially prohibited"
+  articleRef: "AI Act Annex III 8(a), 6(d); Art. 5(1)(d) — Predicting re-offending is high-risk, and PROHIBITED if based solely on profiling or personality traits"
 
 - pattern: "\\b(?:AI|automat|algorithm)(?:ic|ically|ed)?\\s*(?:case\\s*)?(?:outcome\\s*)?(?:predict|forecast|estimat)(?:ion|ing|ed)?\\s*(?:used|present|submit|introduc)(?:ed)?\\s*(?:as|for|in)\\s*(?:evidence|proof|basis|foundation|grounds)"
   score: 8
@@ -57,12 +58,12 @@
 - pattern: "\\b(?:automat|AI|algorithm)(?:ically|ed)?\\s*(?:dispute|conflict|complaint|claim)\\s*(?:resolution|settlement|mediation|arbitration)\\s*(?:without|no)\\s*(?:consent|agreement|opt[- ]?in|volunt|party\\s*(?:consent|agreement))"
   score: 8
   category: "forced_adr"
-  articleRef: "AI Act Annex III 8(b); EU Charter Art. 47 — AI dispute resolution without party consent violates right to effective remedy"
+  articleRef: "AI Act Annex III 8(a); EU Charter Art. 47 — AI in alternative dispute resolution must leave the way to a court open"
 
 - pattern: "\\bno\\s*(?:transparency|disclosure|notification|information)\\s*(?:about|regarding|of)\\s*(?:AI|algorithm|automated)\\s*(?:use|involvement|system|tool)\\s*(?:in|during)\\s*(?:court|judicial|trial|legal|proceeding|case|litigation|arbitration)"
   score: 8
   category: "no_transparency_judicial"
-  articleRef: "AI Act Art. 86; ECHR Art. 6 — Parties must be informed about AI involvement in judicial proceedings"
+  articleRef: "AI Act Art. 26(11), Art. 86; ECHR Art. 6 — Parties must be informed about AI involvement in judicial proceedings"
 
 - pattern: "\\b(?:AI|automat|algorithm)(?:ic|ically|ed)?\\s*(?:bail|parole|probation|release|conditional\\s*release)\\s*(?:decision|recommendation|assessment)\\s*(?:without|no)\\s*(?:human\\s*(?:review|oversight|decision)|judicial\\s*(?:review|oversight|discretion))"
   score: 8

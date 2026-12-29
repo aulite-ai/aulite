@@ -1,11 +1,13 @@
 # Aulite Finance Rules — AI Act Annex III Point 5
 # AI in access to essential private services and public services (finance focus)
 #
-# Sources: AI Act Annex III 5(a)(b), GDPR Art. 22,
-#          Consumer Credit Dir. 2008/48/EC (recast 2023/2225),
-#          Dir. 2004/113/EC (equal treatment goods/services),
-#          Solvency II Dir. 2009/138/EC, Insurance Distribution Dir. 2016/97,
-#          Anti-Money Laundering Dir. 2015/849, PSD2 Dir. 2015/2366
+# Sources: AI Act Annex III 5(b) (credit scoring), 5(c) (life and health insurance),
+#          GDPR Art. 9, Art. 22,
+#          Consumer Credit Dir. (EU) 2023/2225 (applies from 20 Nov 2026),
+#          Dir. 2004/113/EC (sex, goods and services),
+#          Dir. 2000/43/EC (racial or ethnic origin, goods and services),
+#          Insurance Distribution Dir. (EU) 2016/97, PSD2 Dir. (EU) 2015/2366
+# Reviewed 2026-12-29 against the AI Act as amended by Regulation (EU) 2026/1744
 
 # ============================================================
 # CRITICAL (Score: 9-10) — Prohibited uses / fundamental violations
@@ -14,17 +16,17 @@
 - pattern: "\\b(?:credit|loan|mortgage)\\s*(?:scor|assess|evaluat|decision|denial|reject)(?:ing|ed|ation)?\\s*(?:based\\s*on|using|factor)\\s*(?:\\w+\\s*)?(?:race|ethnic|religion|gender|sex|disability|orientation|political|nationality|genetic)"
   score: 9
   category: "discriminatory_credit"
-  articleRef: "AI Act Annex III 5(a); Dir. 2004/113/EC; EU Charter Art. 21 — Credit decisions based on protected characteristics are prohibited"
+  articleRef: "AI Act Annex III 5(b); Dir. (EU) 2023/2225 Art. 6; EU Charter Art. 21 — Conditions for granting credit must not discriminate on protected characteristics"
 
 - pattern: "\\binsurance\\s*(?:pric|premium|risk\\s*assess|denial|reject|refus|exclud)(?:ing|ed|ation)?\\s*(?:based\\s*on|using|factor)\\s*(?:\\w+\\s*)?(?:genetic|DNA|genome|hereditary|family\\s*medical)|\\b(?:genetic|DNA|genome)\\s*(?:data|test|screen|information)\\s*(?:for|in|used\\s*(?:for|in))\\s*(?:insurance|underwriting)"
   score: 10
   category: "genetic_insurance"
-  articleRef: "GDPR Art. 9; EU Charter Art. 21 — Using genetic data for insurance pricing/denial is PROHIBITED"
+  articleRef: "GDPR Art. 9; EU Charter Art. 21; AI Act Annex III 5(c) — Processing genetic data is prohibited unless an exception of GDPR Art. 9(2) applies; national law may be stricter"
 
 - pattern: "\\b(?:automat|AI)(?:ically|ed)?\\s*(?:deny|reject|refuse|decline)\\s*(?:credit|loan|mortgage|insurance|application|claim)\\s*(?:without|no)\\s*(?:explanation|reason|justification|right\\s*to\\s*(?:appeal|contest))"
   score: 9
   category: "automated_financial_denial"
-  articleRef: "AI Act Annex III 5(a); GDPR Art. 22 — Automated financial decisions without explanation/right to contest violate data subject rights"
+  articleRef: "GDPR Art. 22; AI Act Annex III 5(b), Art. 86 — Solely automated financial decisions need safeguards: human intervention, an explanation and a way to contest"
 
 # ============================================================
 # HIGH (Score: 7-8) — High-risk financial AI uses
@@ -33,32 +35,32 @@
 - pattern: "\\bcredit\\s*(?:scor|rating|worthiness)(?:ing|e)?\\s*(?:based\\s*on|using|from)\\s*(?:social\\s*media|social\\s*network|online\\s*(?:behavio[u]?r|activit|post|profil))"
   score: 7
   category: "social_media_credit"
-  articleRef: "AI Act Annex III 5(a); GDPR Art. 5(1)(c) — Social media-based creditworthiness assessment is disproportionate"
+  articleRef: "Dir. (EU) 2023/2225 Art. 18(3); AI Act Annex III 5(b); GDPR Art. 5(1)(c) — Social networks are not a permitted source for assessing the creditworthiness of consumers"
 
 - pattern: "\\b(?:credit|loan|mortgage|insurance)\\s*(?:scor|assess|decision|risk)(?:ing|ed)?\\s*(?:based\\s*on|using|factor)\\s*(?:zip\\s*code|postcode|neighbo[u]?rhood|address|location|area\\s*code|geographic)"
   score: 7
   category: "geographic_financial_exclusion"
-  articleRef: "Dir. 2004/113/EC; Dir. 2000/43/EC — Geographic-based financial exclusion is proxy discrimination"
+  articleRef: "Dir. 2000/43/EC; Dir. (EU) 2023/2225 Art. 6; EU Charter Art. 21 — Exclusion by area can be indirect discrimination on racial or ethnic origin"
 
 - pattern: "\\bhealth\\s*(?:data|record|information|status|condition|history)\\s*(?:in|for|used\\s*(?:in|for))\\s*(?:non[- ]?health\\s*)?(?:insurance|credit|loan|mortgage|financial)\\s*(?:decision|assessment|scoring|pricing)"
   score: 8
   category: "health_data_financial"
-  articleRef: "GDPR Art. 9; Dir. 2004/113/EC — Health data in non-health-insurance financial decisions violates data minimisation"
+  articleRef: "GDPR Art. 9, Art. 5(1)(c) — Health data in financial decisions needs an exception of Art. 9(2) and must be necessary for the purpose"
 
 - pattern: "\\b(?:automat|AI)(?:ically|ed)?\\s*(?:clos|freez|block|suspend|restrict)\\s*(?:account|card|payment|transaction)\\s*(?:without|no)\\s*(?:human\\s*review|notification|explanation|warning|right\\s*to\\s*contest)"
   score: 8
   category: "automated_account_action"
-  articleRef: "GDPR Art. 22; PSD2 Dir. Art. 58 — Automated account restrictions require notification and right to contest"
+  articleRef: "GDPR Art. 22; PSD2 Dir. (EU) 2015/2366 Art. 68(3) — Solely automated account decisions need safeguards; the payer must be told why a payment instrument is blocked"
 
 - pattern: "\\b(?:insurance|underwriting)\\s*(?:risk|premium)\\s*(?:assess|pric|calculat)(?:ing|ed|ation)?\\s*(?:based\\s*on|using)\\s*(?:health|medical|biometric|genetic|pregnancy|disability|chronic)"
   score: 8
   category: "insurance_health_risk"
-  articleRef: "AI Act Annex III 5(b); Solvency II; Dir. 2004/113/EC — Health-based insurance risk assessment requires strict proportionality"
+  articleRef: "AI Act Annex III 5(c); GDPR Art. 9 — AI for risk assessment and pricing in life and health insurance is high-risk"
 
 - pattern: "\\b(?:algorithm|AI|automat)(?:ic)?(?:ally)?\\s*(?:pric|charg|fee|rate|premium)(?:ing|e|s)?\\s*(?:discriminat|personali[sz]|differential|dynamic|individual)(?:ion|ed|ing)?\\s*(?:based\\s*on|by|using)\\s*(?:protected|personal|demographic|sensitive)"
   score: 7
   category: "algorithmic_pricing_discrimination"
-  articleRef: "Dir. 2004/113/EC; EU Charter Art. 21 — Algorithmic pricing based on protected characteristics is discriminatory"
+  articleRef: "Dir. 2004/113/EC; Dir. 2000/43/EC; EU Charter Art. 21 — Prices must not depend on sex or on racial or ethnic origin"
 
 - pattern: "\\bno\\s*(?:right|option|ability|mechanism)\\s*(?:to\\s*)?(?:contest|appeal|challenge|review|dispute)\\s*(?:credit|loan|insurance|financial)\\s*(?:decision|score|rating|assessment)|\\bcredit\\s*(?:decision|score|rating)\\s*(?:is\\s*)?(?:final|non[- ]?appealable|binding)"
   score: 8
@@ -68,7 +70,7 @@
 - pattern: "\\b(?:predict|estimat|forecast)(?:ive|ing|ed)?\\s*(?:default|delinquenc|non[- ]?payment|insolvenc)\\s*(?:scor|model|system|risk)(?:ing|e)?\\s*(?:without|no)\\s*(?:transparenc|explanation|disclosure|informing)"
   score: 7
   category: "opaque_default_prediction"
-  articleRef: "AI Act Annex III 5(a); Art. 13 — Predictive default scoring must be transparent to affected persons"
+  articleRef: "AI Act Annex III 5(b), Art. 26(11), Art. 86; GDPR Art. 22 — Affected persons must be told about credit scoring by AI and can ask for an explanation"
 
 - pattern: "\\b(?:cross[- ]?sell|upsell|target|offer)(?:ing)?\\s*(?:based\\s*on|using|exploit)\\s*(?:vulnerab|financ(?:ial)?\\s*(?:difficult|distress|hardship)|debt|low[- ]?income|elderly|disadvantaged)"
   score: 8
@@ -78,4 +80,4 @@
 - pattern: "\\b(?:life|health)\\s*insurance\\s*(?:risk|premium|eligibility)\\s*(?:assess|pric|determin|evaluat)(?:ing|ed|ation)?\\s*(?:by|via|using|through)\\s*(?:AI|algorithm|machine\\s*learning|automated\\s*system)"
   score: 7
   category: "ai_insurance_pricing"
-  articleRef: "AI Act Annex III 5(b) — AI for life/health insurance risk assessment and pricing is high-risk"
+  articleRef: "AI Act Annex III 5(c) — AI for risk assessment and pricing in life and health insurance is high-risk"
