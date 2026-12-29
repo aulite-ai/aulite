@@ -1,5 +1,5 @@
 import type { AuliteConfig } from "../config/types.js";
-import { buildUpstreamRequest } from "./provider.js";
+import { buildUpstreamRequest, UPSTREAM_TIMEOUT_MS } from "./provider.js";
 import { logger } from "../utils/logger.js";
 
 export interface StreamForwardResult {
@@ -18,11 +18,14 @@ export async function forwardStreamingRequest(
 
   logger.debug("Streaming request", { provider: upstream.provider, model: upstream.model });
 
+  const controller = new AbortController();
+  const connectTimer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
   const response = await fetch(upstream.url, {
     method: "POST",
     headers: upstream.headers,
     body: upstream.body,
-  });
+    signal: controller.signal,
+  }).finally(() => clearTimeout(connectTimer));
 
   if (!response.ok || !response.body) {
     const text = await response.text();

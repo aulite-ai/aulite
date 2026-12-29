@@ -11,13 +11,13 @@ import { forwardRequest } from "./forwarder.js";
 import { forwardStreamingRequest } from "./stream.js";
 import { runPipeline } from "../analysis/pipeline.js";
 import { scoreToLevel } from "../analysis/types.js";
-import { loadRulePacks } from "../rules/loader.js";
+import { loadRulePacks, resolveRulesDir } from "../rules/loader.js";
+import { getContentPack, contentPackStamp } from "../rules/content-pack.js";
 import { getFullStats, type DateRange } from "../reporting/stats.js";
 import { generateAuditReport } from "../reporting/audit-report.js";
 import { generateFriaReport } from "../reporting/fria-report.js";
 import { generateIncidentReport } from "../reporting/incident-report.js";
 import { generateMonitoringReport } from "../reporting/monitoring-report.js";
-import { getEntitlements, requirePro } from "../license.js";
 import { logger, logRequest } from "../utils/logger.js";
 
 const __serverDir = pathDirname(fileURLToPath(import.meta.url));
@@ -46,7 +46,8 @@ function resolveAction(pre: string, post: string): string {
 export function createServer(config: AuliteConfig, auditLog: AuditLog, version = "0.0.0"): Hono {
   const app = new Hono();
   const domains = config.analysis.domains;
-  const ent = getEntitlements();
+  const contentPack = getContentPack(resolveRulesDir(config.analysis.rulesDir));
+  auditLog.setContentPack(contentPackStamp(contentPack));
 
   function appendAuditError(requestBody: string) {
     auditLog.append({
@@ -122,14 +123,20 @@ export function createServer(config: AuliteConfig, auditLog: AuditLog, version =
     return c.json({
       status: "ok",
       version,
-      plan: ent.plan,
       mode: config.analysis.mode,
       domains,
       rulesLoaded: rules.length,
+      contentPack: {
+        name: contentPack.name,
+        version: contentPack.version,
+        status: contentPack.status,
+        digest: contentPack.digest,
+        manifestDigest: contentPack.manifestDigest,
+        reviewedAt: contentPack.reviewedAt,
+      },
       auditEntries: stats.total,
       auth: !!config.auth?.apiKeys?.length,
       rateLimit: config.rateLimit?.requestsPerMinute ?? null,
-      dashboardPages: ent.dashboardPages,
     });
   });
 
@@ -256,11 +263,6 @@ export function createServer(config: AuliteConfig, auditLog: AuditLog, version =
   });
 
   app.get("/api/reports/:type", async (c) => {
-    const check = requirePro("PDF reports");
-    if (!check.allowed) {
-      return c.json({ error: { message: check.error, type: "license_required" } }, 402);
-    }
-
     const range = parseDateRange(c);
     const type = c.req.param("type");
     const db = auditLog.getDatabase();

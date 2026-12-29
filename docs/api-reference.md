@@ -52,14 +52,20 @@ Returns system status.
 {
   "status": "ok",
   "version": "0.3.0",
-  "plan": "pro",
   "mode": "advisory",
   "domains": ["hr", "finance"],
   "rulesLoaded": 65,
+  "contentPack": {
+    "name": "aulite-community",
+    "version": "2026.12.0",
+    "status": "verified",
+    "digest": "9f2c…",
+    "manifestDigest": "6e0808fee3cc3200…",
+    "reviewedAt": "2026-03-22"
+  },
   "auditEntries": 1247,
   "auth": true,
-  "rateLimit": 60,
-  "dashboardPages": ["overview", "requests", "compliance", "reports", "settings"]
+  "rateLimit": 60
 }
 ```
 

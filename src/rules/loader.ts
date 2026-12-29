@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import type { KeywordRule, LoadedRulePack } from "./types.js";
+import { getContentPack, clearContentPackCache } from "./content-pack.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -15,6 +17,28 @@ export interface DomainInfo {
   name: string;
   description: string;
   ruleCount: number;
+}
+
+/**
+ * A domain is a single directory directly under the rules directory. The name
+ * rule keeps the loader inside the files that the content-pack digest covers:
+ * no path separators, no "..", no dot-directories, no empty name.
+ */
+const DOMAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+
+export function isValidDomainName(name: string): boolean {
+  return DOMAIN_NAME.test(name);
+}
+
+function domainDir(baseDir: string, domain: string): string {
+  if (!isValidDomainName(domain)) {
+    throw new Error(`Invalid domain name: "${domain}". Use letters, digits, "-" and "_" only.`);
+  }
+  const dir = resolve(baseDir, domain);
+  if (dirname(dir) !== baseDir) {
+    throw new Error(`Domain "${domain}" resolves outside the rules directory.`);
+  }
+  return dir;
 }
 
 const cache = new Map<string, MergedRules>();
@@ -63,16 +87,47 @@ function findRulesDir(): string {
   );
 }
 
-function loadPack(dir: string, domain: string): LoadedRulePack {
+/** Absolute path of the rules directory in use (explicit override or auto-detected). */
+export function resolveRulesDir(rulesDir?: string): string {
+  return rulesDir ? resolve(rulesDir) : findRulesDir();
+}
+
+/**
+ * Read a rule file and check it against the content-pack inspection. The audit
+ * log records the digest taken at inspection, so the rules that get evaluated
+ * must be those exact bytes: a file that changed or appeared since then is refused.
+ */
+function readInspected(baseDir: string, relPath: string, inspected: Record<string, string>): string {
+  const bytes = readFileSync(resolve(baseDir, relPath));
+  const expected = Object.prototype.hasOwnProperty.call(inspected, relPath) ? inspected[relPath] : null;
+
+  if (expected === null) {
+    throw new Error(
+      `Rule file "${relPath}" was not part of the rule content when it was inspected ` +
+        `(domain names are case-sensitive). Restart Aulite to re-inspect the rule content.`,
+    );
+  }
+  if (createHash("sha256").update(bytes).digest("hex") !== expected) {
+    throw new Error(
+      `Rule file "${relPath}" changed after the rule content was inspected. ` +
+        `Restart Aulite to re-inspect the rule content.`,
+    );
+  }
+  return bytes.toString("utf-8");
+}
+
+function loadPack(baseDir: string, domain: string, inspected: Record<string, string>): LoadedRulePack {
+  const dir = domainDir(baseDir, domain);
   const rulesPath = resolve(dir, "rules.yml");
-  const promptPath = resolve(dir, "prompt.txt");
 
   if (!existsSync(rulesPath)) {
     throw new Error(`Rule pack "${domain}" missing rules.yml at ${rulesPath}`);
   }
 
-  const rules = parseYaml(readFileSync(rulesPath, "utf-8")) as KeywordRule[];
-  const prompt = existsSync(promptPath) ? readFileSync(promptPath, "utf-8") : "";
+  const rules = parseYaml(readInspected(baseDir, `${domain}/rules.yml`, inspected)) as KeywordRule[];
+  const prompt = existsSync(resolve(dir, "prompt.txt"))
+    ? readInspected(baseDir, `${domain}/prompt.txt`, inspected)
+    : "";
 
   return { domain, rules, prompt };
 }
@@ -84,11 +139,13 @@ export function loadRulePacks(domains: string[], rulesDir?: string): MergedRules
 
   const baseDir = rulesDir ? resolve(rulesDir) : findRulesDir();
 
-  const basePack = loadPack(resolve(baseDir, "base"), "base");
+  const inspected = getContentPack(baseDir).files;
+
+  const basePack = loadPack(baseDir, "base", inspected);
 
   const domainPacks: LoadedRulePack[] = [];
   for (const domain of domains) {
-    const dir = resolve(baseDir, domain);
+    const dir = domainDir(baseDir, domain);
     if (!existsSync(dir)) {
       const available = discoverDomains(baseDir);
       const listing = available.map((d) => `  - ${d.name}: ${d.description}`).join("\n");
@@ -97,7 +154,7 @@ export function loadRulePacks(domains: string[], rulesDir?: string): MergedRules
           `Configure domains in aulite.config.yml or via AULITE_DOMAINS env var.`,
       );
     }
-    domainPacks.push(loadPack(dir, domain));
+    domainPacks.push(loadPack(baseDir, domain, inspected));
   }
 
   const allRules = [...basePack.rules];
@@ -133,7 +190,7 @@ export function discoverDomains(rulesDir?: string): DomainInfo[] {
 
   const result: DomainInfo[] = [];
   for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name === "base") continue;
+    if (!entry.isDirectory() || entry.name === "base" || !isValidDomainName(entry.name)) continue;
 
     const dir = resolve(baseDir, entry.name);
     const rulesPath = resolve(dir, "rules.yml");
@@ -158,4 +215,5 @@ export function discoverDomains(rulesDir?: string): DomainInfo[] {
 export function clearRuleCache(): void {
   cache.clear();
   resolvedRulesDir = null;
+  clearContentPackCache();
 }

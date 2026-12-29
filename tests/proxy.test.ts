@@ -3,7 +3,6 @@ import Database from "better-sqlite3";
 import { initDatabase } from "../src/logging/schema.js";
 import { AuditLog } from "../src/logging/audit-log.js";
 import { createServer } from "../src/proxy/server.js";
-import { resolveEntitlements, resetLicense } from "../src/license.js";
 import type { AuliteConfig } from "../src/config/types.js";
 
 function createTestConfig(overrides?: Partial<AuliteConfig>): AuliteConfig {
@@ -106,14 +105,11 @@ describe("API Key Auth", () => {
   let auditLog: AuditLog;
 
   beforeEach(() => {
-    resetLicense();
-    resolveEntitlements("aulite_pro_eyJwbGFuIjoicHJvIiwiZW1haWwiOiJ0ZXN0QGF1bGl0ZS5kZXYiLCJpc3N1ZWRBdCI6IjIwMjYtMDMtMjIiLCJleHBpcmVzQXQiOiIyMDM2LTAzLTIyIn0.lmzI3YtsJ0yazuw7zxef8s05PRfe02Lozu2KUKmVIXMkoAZbpgzuaCVyvpCUQH4SYv8SAHM7gvy7EOyr9WnUFuaqlZLz91XAWnZg1c-WnP9fOA1N8lhpqQB06IiyPBPqAY5JVYww6KnmnJwNOSpj-IoLrF-V-yOBMoqY6aLW2pOk3ADQtOS9W0ZVpr4BLp6KGKx5hftcpIL85Kx3ePtGbDmdwhvp-mGj9kI1HMUNaIWNXa4AhHswjVY3q7jw6nxGcC2iLi9z71ddqMnVISgHW6uFRXKVs5JWiDcmim5P4_53GEr5hO_8PCW4uEgFFnsvbJJxuRpYxJEPMVE8It9xHw");
     db = initDatabase(":memory:");
     auditLog = new AuditLog(db);
   });
 
   afterEach(() => {
-    resetLicense();
     db.close();
   });
 
@@ -215,14 +211,11 @@ describe("Rate Limiting", () => {
   let auditLog: AuditLog;
 
   beforeEach(() => {
-    resetLicense();
-    resolveEntitlements("aulite_pro_eyJwbGFuIjoicHJvIiwiZW1haWwiOiJ0ZXN0QGF1bGl0ZS5kZXYiLCJpc3N1ZWRBdCI6IjIwMjYtMDMtMjIiLCJleHBpcmVzQXQiOiIyMDM2LTAzLTIyIn0.lmzI3YtsJ0yazuw7zxef8s05PRfe02Lozu2KUKmVIXMkoAZbpgzuaCVyvpCUQH4SYv8SAHM7gvy7EOyr9WnUFuaqlZLz91XAWnZg1c-WnP9fOA1N8lhpqQB06IiyPBPqAY5JVYww6KnmnJwNOSpj-IoLrF-V-yOBMoqY6aLW2pOk3ADQtOS9W0ZVpr4BLp6KGKx5hftcpIL85Kx3ePtGbDmdwhvp-mGj9kI1HMUNaIWNXa4AhHswjVY3q7jw6nxGcC2iLi9z71ddqMnVISgHW6uFRXKVs5JWiDcmim5P4_53GEr5hO_8PCW4uEgFFnsvbJJxuRpYxJEPMVE8It9xHw");
     db = initDatabase(":memory:");
     auditLog = new AuditLog(db);
   });
 
   afterEach(() => {
-    resetLicense();
     db.close();
   });
 

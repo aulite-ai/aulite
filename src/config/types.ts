@@ -9,7 +9,6 @@ export interface AzureProviderConfig extends ProviderConfig {
 }
 
 export interface AuliteConfig {
-  license?: string;
   server: {
     port: number;
     host: string;

@@ -118,13 +118,14 @@ export const logger = {
  */
 export function printBanner(opts: {
   version: string;
+  codename: string | null;
   port: number;
   host: string;
   provider: string;
   mode: string;
   domains: string[];
   rulesLoaded: number;
-  plan: string;
+  content: string;
   auth: boolean;
   rateLimit?: number;
   dashboard: boolean;
@@ -136,12 +137,13 @@ export function printBanner(opts: {
 
   const lines = [
     "",
-    `  ${c.bold}${c.green}AULITE${c.reset} ${c.dim}v${opts.version}${c.reset} ${opts.plan === "pro" ? `${c.green}PRO${c.reset}` : `${c.dim}FREE${c.reset}`}`,
+    `  ${c.bold}${c.green}AULITE${c.reset} ${c.dim}v${opts.version}${opts.codename ? ` "${opts.codename}"` : ""}${c.reset}`,
     "",
     `  ${ICONS.arrow}  ${c.bold}Local:${c.reset}    ${c.cyan}http://localhost:${c.bold}${opts.port}${c.reset}`,
     `  ${ICONS.arrow}  ${c.bold}Provider:${c.reset} ${opts.provider}`,
     `  ${ICONS.arrow}  ${c.bold}Mode:${c.reset}     ${opts.mode === "enforcing" ? `${c.red}${opts.mode}${c.reset}` : opts.mode}`,
     `  ${ICONS.arrow}  ${c.bold}Domains:${c.reset}  ${opts.domains.join(", ")} ${c.dim}(${opts.rulesLoaded} rules)${c.reset}`,
+    `  ${ICONS.arrow}  ${c.bold}Content:${c.reset}  ${opts.content}`,
     `  ${ICONS.arrow}  ${c.bold}Auth:${c.reset}     ${opts.auth ? `${c.green}enabled${c.reset}` : `${c.dim}disabled${c.reset}`}`,
   ];
 

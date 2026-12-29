@@ -1,0 +1,40 @@
+# Changelog
+
+Notable changes to Aulite, newest first. Version numbers and codenames are explained in [RELEASING.md](RELEASING.md).
+
+## Unreleased
+
+## 0.5.0 "Annals" — 2026-12-29
+
+### Changed
+- **Licence: Apache-2.0** (was BUSL-1.1). Versions up to 0.4.0 stay under the licence they were published with.
+- **No licence keys.** The LLM judge, PDF reports and every dashboard page are available to everyone. `AULITE_LICENSE_KEY` is no longer read.
+- `GET /health` no longer returns `plan` and `dashboardPages`; it now returns `contentPack`.
+- Domain names must be plain directory names (letters, digits, `-`, `_`).
+- Upstream requests time out after 120 s (whole request when not streaming, connect phase only when streaming).
+- The LLM judge derives the risk level from the clamped score, so level and score always agree.
+- The default Anthropic `max_tokens` is 4096 (was 1024).
+
+### Added
+- **Signed content packs.** The rules directory carries a manifest with the sha256 of every rule file and a publisher signature (ECDSA P-384). The engine checks both at startup and reports `verified`, `untrusted`, `modified` or `unsigned`. See [docs/content-packs.md](docs/content-packs.md).
+- **Rule content in the audit trail.** Every audit entry records the pack name, version, status and digests under the entry hash. Audit logs written by earlier versions still verify.
+- The Art. 12 audit report lists which pack versions evaluated the entries of the period.
+- `aulite content verify | sign | keygen` and `aulite version`.
+- The bundled rules ship as the signed `aulite-community` pack, version `2026.12.0`.
+- Release codenames.
+
+### Removed
+- The licence-key system: `src/license.ts`, the embedded public key, the key-generation scripts and the dashboard upgrade screen.
+
+### Security
+- The rule loader hashes each rule file as it reads it and refuses a file that changed or appeared after the pack was inspected.
+- The test suite no longer contains a licence key.
+- A `.dockerignore` keeps key files and local databases out of the Docker build context.
+
+## 0.4.0 — 2026-06-15
+
+### Added
+- External anchoring of the audit hash chain to the Sigstore Rekor transparency log.
+- Anchor status in the Art. 12 audit report.
+
+Earlier versions: see the git history.

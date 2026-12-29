@@ -56,14 +56,12 @@ export interface FullStats {
 export interface HealthInfo {
   status: string;
   version: string;
-  plan: string;
   mode: string;
   domains: string[];
   rulesLoaded: number;
   auditEntries: number;
   auth: boolean;
   rateLimit: number | null;
-  dashboardPages: string[];
 }
 
 export async function fetchStats(from?: string, to?: string): Promise<FullStats> {

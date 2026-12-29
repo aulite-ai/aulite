@@ -2,8 +2,8 @@
 
 <img src="docs/banner.jpg" alt="Aulite — EU AI Act Compliance Proxy" width="100%" />
 
-[![License](https://img.shields.io/badge/License-BUSL--1.1-blue.svg)](LICENSE.md)
-[![Tests](https://img.shields.io/badge/tests-108%20passing-brightgreen.svg)]()
+[![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+[![Tests](https://img.shields.io/badge/tests-153%20passing-brightgreen.svg)]()
 [![Docker Pulls](https://img.shields.io/docker/pulls/el1ght/aulite.svg?logo=docker&logoColor=white)](https://hub.docker.com/r/el1ght/aulite)
 [![Docker Size](https://img.shields.io/docker/image-size/el1ght/aulite/latest?logo=docker&logoColor=white&label=image)](https://hub.docker.com/r/el1ght/aulite)
 [![Node](https://img.shields.io/badge/node-%3E%3D22-339933.svg?logo=node.js&logoColor=white)]()
@@ -168,5 +168,7 @@ npm run build        # production build
 - [Documentation](docs/)
 - [Configuration](docs/configuration.md)
 - [API Reference](docs/api-reference.md)
+- [Content Packs](docs/content-packs.md)
+- [Changelog](CHANGELOG.md) · [Versioning](RELEASING.md)
 - [Providers](docs/providers.md)
 - [Self-Hosting](docs/self-hosting.md)

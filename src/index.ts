@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { readFileSync, existsSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
@@ -7,29 +7,26 @@ import { loadConfig } from "./config/config.js";
 import { initDatabase } from "./logging/schema.js";
 import { AuditLog } from "./logging/audit-log.js";
 import { createServer } from "./proxy/server.js";
-import { loadRulePacks } from "./rules/loader.js";
-import { resolveEntitlements } from "./license.js";
+import { loadRulePacks, resolveRulesDir } from "./rules/loader.js";
+import { getContentPack } from "./rules/content-pack.js";
 import { Anchorer, loadOrCreateSigningKey } from "./logging/anchor.js";
 import { printBanner, logger } from "./utils/logger.js";
+import { readVersionInfo } from "./version.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-function readVersion(): string {
-  const candidates = [resolve(__dirname, "../package.json"), resolve(process.cwd(), "package.json")];
-  const pkgPath = candidates.find(existsSync);
-  if (!pkgPath) return "0.0.0";
-  return JSON.parse(readFileSync(pkgPath, "utf-8")).version;
-}
-
 function main(): void {
   const config = loadConfig();
-  const entitlements = resolveEntitlements(config.license);
-  const version = readVersion();
+  const { version, codename } = readVersionInfo();
   const db = initDatabase(config.logging.database);
   const auditLog = new AuditLog(db);
   const app = createServer(config, auditLog, version);
 
   const { rules } = loadRulePacks(config.analysis.domains, config.analysis.rulesDir);
+  const contentPack = getContentPack(resolveRulesDir(config.analysis.rulesDir));
+  if (contentPack.status === "modified") {
+    logger.warn("Rule content differs from its manifest", { problems: contentPack.problems.slice(0, 10) });
+  }
 
   if (config.anchor?.enabled) {
     const signingKey = loadOrCreateSigningKey(config.anchor.keyPath);
@@ -50,13 +47,14 @@ function main(): void {
   serve({ fetch: app.fetch, port: config.server.port }, () => {
     printBanner({
       version,
+      codename,
       port: config.server.port,
       host: config.server.host,
       provider: config.provider.default,
       mode: config.analysis.mode,
       domains: config.analysis.domains,
       rulesLoaded: rules.length,
-      plan: entitlements.plan,
+      content: `${contentPack.name} ${contentPack.version} (${contentPack.status})`,
       auth: !!config.auth?.apiKeys?.length,
       rateLimit: config.rateLimit?.requestsPerMinute,
       dashboard: hasDashboard,

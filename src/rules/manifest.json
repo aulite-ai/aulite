@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "name": "aulite-community",
+  "version": "2026.12.0",
+  "releasedAt": "2026-12-29",
+  "reviewedAt": "2026-03-22",
+  "files": {
+    "base/prompt.txt": "88d9e4456fa6521e7c667fcf554112e683bea7e31bce62d6acc818ef6c6d31b7",
+    "base/rules.yml": "2668ba08f4c0bf007b206e0b4fdc583e9633e4398c9340f732caa93d4632cd34",
+    "biometrics/prompt.txt": "f946b64e406bbbb7b5658ed570f761eee8c949eeed7af651094f16c91ab44f8b",
+    "biometrics/rules.yml": "ca5ee1cb7c206042c026e2755e7356c96cfe5b6694fcbdb629af23d2e0d344d8",
+    "education/prompt.txt": "b0005c2c6b0ee4e72d2f92fa0859f6eb1b608c96e0a625b297ac9263c7fb2f79",
+    "education/rules.yml": "ebff222f29525ac76eab6c2042de976b4b2129331b5da1931161653ccbe8ad62",
+    "finance/prompt.txt": "a2771a36f984839f5fa629b4b21b85fd738197b66ace66263751c998a9fee0df",
+    "finance/rules.yml": "566fddb9ca4cf9cc5cb079c37a8e380410e070f47637ef7b4b66b587057b2dec",
+    "hr/prompt.txt": "41cb51ad90e05336ab1d0411da903e7bad75ead3ea5c48f423fabf314ee85aab",
+    "hr/rules.yml": "81f06ff0a4b9c645b700db6466a8484c0baa5ee7580461723f3f6cbaf64e016f",
+    "infrastructure/prompt.txt": "3e09d241a0bd281c6123d3a1d6d35445788b85ef591471a420471a0e9bb9e17d",
+    "infrastructure/rules.yml": "23c24b4fd21a80d38eb6af6027cce0d1800ba683d1a88913f2f923dc823c6102",
+    "justice/prompt.txt": "316da1ebeb2bb416c3877025bc902dc39cbdd58e082859bb799a9743883b7c7e",
+    "justice/rules.yml": "14001a00c6914ac015310153a5cc3a2571131b362f5301d00f7df867ac6ead8b",
+    "law-enforcement/prompt.txt": "434bf114e35e34fa8faba52ad0f9854f7720cc870e3024e3832d0cbaafad25e1",
+    "law-enforcement/rules.yml": "f2c66aaf54d128892bb8d44efa225a88d71aae527a63c7220886ecb5475b659d",
+    "migration/prompt.txt": "ec0e63a52d3b532f7cda04b21837d16e6efa74fe72171fabb00a2ba352200415",
+    "migration/rules.yml": "9764c658e2033a0f6962b34b38099496adc38c15cdd417263014103692cb8f0d"
+  }
+}

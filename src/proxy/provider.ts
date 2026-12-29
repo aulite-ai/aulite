@@ -1,6 +1,7 @@
 import type { AuliteConfig, ProviderConfig } from "../config/types.js";
 
 export const ANTHROPIC_API_VERSION = "2023-06-01";
+export const UPSTREAM_TIMEOUT_MS = 120_000;
 type ApiFormat = "openai" | "anthropic";
 
 export interface UpstreamRequest {
@@ -95,7 +96,7 @@ function toAnthropicBody(openai: Record<string, unknown>, stream: boolean): stri
 
   const body: Record<string, unknown> = {
     model: openai.model ?? "claude-sonnet-4-6",
-    max_tokens: openai.max_tokens ?? 1024,
+    max_tokens: openai.max_tokens ?? 4096,
     messages: nonSystemMessages,
     stream,
   };

@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 const src = "src/rules";
@@ -11,6 +11,10 @@ for (const entry of readdirSync(src)) {
   if (statSync(srcPath).isDirectory()) {
     cpSync(srcPath, join(dest, entry), { recursive: true });
   }
+}
+
+for (const file of ["manifest.json", "manifest.sig"]) {
+  if (existsSync(join(src, file))) cpSync(join(src, file), join(dest, file));
 }
 
 console.log("Rules copied to dist/rules/");

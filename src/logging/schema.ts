@@ -22,7 +22,9 @@ CREATE TABLE IF NOT EXISTS audit_entries (
   domains         TEXT NOT NULL DEFAULT '[]',
 
   client_id       TEXT,
-  metadata        TEXT
+  metadata        TEXT,
+
+  content_pack    TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_timestamp ON audit_entries(timestamp);
@@ -75,6 +77,7 @@ CREATE INDEX IF NOT EXISTS idx_anchor_status ON anchors(status);
 
 const MIGRATIONS = [
   "ALTER TABLE audit_entries ADD COLUMN domains TEXT NOT NULL DEFAULT '[]'",
+  "ALTER TABLE audit_entries ADD COLUMN content_pack TEXT",
   "ALTER TABLE anchors ADD COLUMN inclusion_proof_json TEXT",
   "ALTER TABLE anchors ADD COLUMN checkpoint TEXT",
   "ALTER TABLE anchors ADD COLUMN signed_entry_timestamp TEXT",

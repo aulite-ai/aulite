@@ -19,6 +19,16 @@ switch (command) {
   case "anchor":
     await runAnchor();
     break;
+  case "content":
+    await runContent();
+    break;
+  case "--version":
+  case "-v":
+  case "version": {
+    const { readVersionInfo, formatVersion } = await import("./version.js");
+    console.log(`aulite ${formatVersion(readVersionInfo())}`);
+    break;
+  }
   case "--help":
   case "-h":
   case "help":
@@ -42,6 +52,8 @@ function printUsage(): void {
     aulite domains    List available compliance domains
     aulite verify     Verify the audit hash-chain + anchors (--online to check Rekor)
     aulite anchor     Anchor the current chain head to the Rekor transparency log
+    aulite content    Check the installed rule content against its signed manifest
+    aulite version    Print the version and release codename
     aulite help       Show this help message
 
   Environment variables:
@@ -272,6 +284,110 @@ async function runAnchor(): Promise<void> {
   }
 
   db.close();
+}
+
+function flagValue(args: string[], name: string): string | undefined {
+  const i = args.indexOf(`--${name}`);
+  return i !== -1 ? args[i + 1] : undefined;
+}
+
+async function runContent(): Promise<void> {
+  const { existsSync, readFileSync, writeFileSync } = await import("node:fs");
+  const { resolve, relative, isAbsolute } = await import("node:path");
+  const { resolveRulesDir } = await import("./rules/loader.js");
+  const { inspectContentPack, writeManifest, generateContentKeyPair } = await import("./rules/content-pack.js");
+
+  const sub = process.argv[3] && !process.argv[3].startsWith("--") ? process.argv[3] : "verify";
+  const args = process.argv.slice(sub === process.argv[3] ? 4 : 3);
+  const today = new Date().toISOString().slice(0, 10);
+
+  if (sub === "verify") {
+    const dir = resolveRulesDir(flagValue(args, "dir") ?? process.env.AULITE_RULES_DIR);
+    if (!existsSync(dir)) {
+      console.error(`\n  Rules directory not found: ${dir}\n`);
+      process.exit(1);
+    }
+    const pack = inspectContentPack(dir);
+    const label: Record<string, string> = {
+      verified: "VERIFIED — signed by Aulite, files intact",
+      untrusted: "UNTRUSTED — files match the manifest, but it is not signed by Aulite",
+      modified: "MODIFIED — files differ from the manifest",
+      unsigned: "UNSIGNED — no manifest (custom rules)",
+    };
+    console.log(`
+  Rule content: ${dir}
+  Pack:         ${pack.name} ${pack.version}
+  Released:     ${pack.releasedAt ?? "—"}
+  Law reviewed: ${pack.reviewedAt ?? "—"}
+  Content:      sha256:${pack.digest}
+  Manifest:     ${pack.manifestDigest ? `sha256:${pack.manifestDigest}` : "—"}
+  Status:       ${label[pack.status]}`);
+    for (const problem of pack.problems) console.log(`    - ${problem}`);
+    console.log("");
+    if (pack.status === "modified") process.exit(1);
+    return;
+  }
+
+  if (sub === "sign") {
+    const name = flagValue(args, "name");
+    const version = flagValue(args, "version");
+    const reviewedAt = flagValue(args, "reviewed");
+    if (!name || !version || !reviewedAt) {
+      console.error(
+        "\n  Usage: aulite content sign --name <pack> --version <version> --reviewed <YYYY-MM-DD>\n" +
+          "                            [--released <YYYY-MM-DD>] [--dir <rules dir>] [--key <private key file>]\n\n" +
+          "  The key path can also come from AULITE_CONTENT_SIGNING_KEY. Without a key the manifest is written unsigned.\n",
+      );
+      process.exit(1);
+    }
+    const dir = resolveRulesDir(flagValue(args, "dir") ?? process.env.AULITE_RULES_DIR);
+    const keyPath = flagValue(args, "key") ?? process.env.AULITE_CONTENT_SIGNING_KEY;
+    if (keyPath && !existsSync(keyPath)) {
+      console.error(`\n  Signing key not found: ${keyPath}\n`);
+      process.exit(1);
+    }
+    const { manifest, signed } = writeManifest(
+      dir,
+      { name, version, releasedAt: flagValue(args, "released") ?? today, reviewedAt },
+      keyPath ? readFileSync(keyPath, "utf-8") : undefined,
+    );
+    const pack = inspectContentPack(dir);
+    console.log(`
+  Wrote manifest for ${manifest.name} ${manifest.version} (${Object.keys(manifest.files).length} files) in ${dir}
+  Signature: ${signed ? "written" : "none (no key given)"}
+  Status with the built-in publisher keys: ${pack.status}
+`);
+    return;
+  }
+
+  if (sub === "keygen") {
+    const out = args.find((a) => !a.startsWith("--"));
+    if (!out) {
+      console.error("\n  Usage: aulite content keygen <private key file>\n");
+      process.exit(1);
+    }
+    const target = resolve(out);
+    const rel = relative(process.cwd(), target);
+    if (existsSync(target)) {
+      console.error(`\n  ${target} already exists; refusing to overwrite a signing key.\n`);
+      process.exit(1);
+    }
+    if (existsSync(resolve(process.cwd(), ".git")) && !rel.startsWith("..") && !isAbsolute(rel)) {
+      console.error("\n  Refusing to write a signing key inside a git working tree. Choose a path outside the repository.\n");
+      process.exit(1);
+    }
+    const { privateKeyPem, publicKeyPem } = generateContentKeyPair();
+    writeFileSync(target, privateKeyPem, { mode: 0o600, flag: "wx" });
+    console.log(`
+  Private key written to ${target} (keep it offline and backed up).
+  Public key — add it to the trusted publisher keys of the engine:
+
+${publicKeyPem}`);
+    return;
+  }
+
+  console.error(`\n  Unknown content command: ${sub}\n  Use: aulite content [verify|sign|keygen]\n`);
+  process.exit(1);
 }
 
 async function runStart(): Promise<void> {

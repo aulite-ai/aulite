@@ -60,7 +60,6 @@ logging:
 | `AULITE_API_KEYS` | Comma-separated proxy API keys | — (auth disabled) |
 | `AULITE_RATE_LIMIT` | Max requests per minute | — (unlimited) |
 | `AULITE_RULES_DIR` | Custom rules directory path | auto-detected |
-| `AULITE_LICENSE_KEY` | Pro license key | — (free plan) |
 | `AULITE_LOG_LEVEL` | Log level (debug, info, warn, error) | `info` |
 | `AZURE_OPENAI_API_VERSION` | Azure API version | `2024-02-01` |
 

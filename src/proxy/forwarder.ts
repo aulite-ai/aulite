@@ -1,5 +1,5 @@
 import type { AuliteConfig } from "../config/types.js";
-import { buildUpstreamRequest } from "./provider.js";
+import { buildUpstreamRequest, UPSTREAM_TIMEOUT_MS } from "./provider.js";
 import { logger } from "../utils/logger.js";
 
 export interface ForwardResult {
@@ -22,6 +22,7 @@ export async function forwardRequest(
     method: "POST",
     headers: upstream.headers,
     body: upstream.body,
+    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
   });
 
   let responseBody = await response.text();
