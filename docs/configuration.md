@@ -65,6 +65,12 @@ logging:
 | `AULITE_RATE_LIMIT` | Max requests per minute | — (unlimited) |
 | `AULITE_RULES_DIR` | Custom rules directory path | auto-detected |
 | `AULITE_CERTIFICATE` | Path to the [subscriber certificate](subscriber-certificate.md) file | — (none) |
+| `AULITE_DATA_DIR` | Directory for the audit database and the deployment's signing key, when their paths are not set otherwise | — (working directory); `/app/data` in the container image |
+| `AULITE_DATABASE` | Path to the audit database; overrides `logging.database` | `./aulite-audit.db` |
+| `AULITE_SIGNING_KEY_PATH` | Path to the deployment's signing key; overrides `anchor.keyPath` | `./aulite-signing-key.pem` |
+| `AULITE_ANCHOR_ENABLED` | `true` to anchor the audit chain to the transparency log | `false` |
+| `AULITE_ANCHOR_INTERVAL` | Minutes between anchors | `60` |
+| `AULITE_REKOR_URL` | Transparency log to anchor to | `https://rekor.sigstore.dev` |
 | `AULITE_LOG_LEVEL` | Log level (debug, info, warn, error) | `info` |
 | `AZURE_OPENAI_API_VERSION` | Azure API version | `2024-02-01` |
 

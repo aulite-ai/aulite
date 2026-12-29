@@ -1,9 +1,25 @@
 import { readFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { DEFAULT_CONFIG, type AuliteConfig } from "./types.js";
 import { logger } from "../utils/logger.js";
 
 const CONFIG_PATHS = ["aulite.config.yml", "aulite.config.yaml"];
+
+/**
+ * Where the audit database and the deployment's signing key live when the
+ * configuration does not say. AULITE_DATA_DIR puts both into one directory:
+ * this is how the container image keeps them in its volume, where they
+ * survive the container. It changes the defaults only; a path set in the
+ * config file or by its own variable still wins.
+ */
+export function defaultStatePaths(env: NodeJS.ProcessEnv = process.env): { database: string; keyPath: string } {
+  const dir = env.AULITE_DATA_DIR?.trim();
+  return {
+    database: dir ? join(dir, "aulite-audit.db") : DEFAULT_CONFIG.logging.database,
+    keyPath: dir ? join(dir, "aulite-signing-key.pem") : DEFAULT_CONFIG.anchor!.keyPath,
+  };
+}
 
 function deepMerge(target: Record<string, unknown>, source: Record<string, unknown>): Record<string, unknown> {
   const result = { ...target };
@@ -53,7 +69,17 @@ export function loadConfig(): AuliteConfig {
   }
 
   const interpolated = interpolateEnvVars(raw) as Record<string, unknown>;
-  const config = deepMerge(DEFAULT_CONFIG as unknown as Record<string, unknown>, interpolated) as unknown as AuliteConfig;
+  const state = defaultStatePaths();
+  const defaults: AuliteConfig = {
+    ...DEFAULT_CONFIG,
+    anchor: { ...DEFAULT_CONFIG.anchor!, keyPath: state.keyPath },
+    logging: { ...DEFAULT_CONFIG.logging, database: state.database },
+  };
+  const config = deepMerge(defaults as unknown as Record<string, unknown>, interpolated) as unknown as AuliteConfig;
+
+  if (process.env.AULITE_DATABASE) {
+    config.logging.database = process.env.AULITE_DATABASE;
+  }
 
   if (process.env.OPENAI_API_KEY) {
     config.provider.openai = {

@@ -9,6 +9,7 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 - `aulite certificate show | request | issue`, the `subscriber.certificate` setting and `AULITE_CERTIFICATE`.
 - **The Art. 12 audit report verifies the audit chain when it is generated**, compares it with every anchor made of it, and prints both results. Before, the report described the chain without checking it and did not show a chain that no longer matched its anchors. A report names a subscriber only when both checks pass, and says how many anchors were made with the deployment's own key.
 - `GET /health` returns `subscriberCertificate` (the status only).
+- `AULITE_DATA_DIR`: one directory for the audit database and the deployment's signing key. The container image sets it to `/app/data` and has the `aulite` command on its path (`docker exec aulite aulite verify`).
 - `analysis.llmJudge.failClosed`: when on, a triggered judge that gives no verdict (unreachable, timed out, or an unreadable reply) is scored at the `block` threshold. Off by default.
 
 ### Security
@@ -24,6 +25,8 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 - `GET /verify` and `aulite verify` report an entry in a hash format they do not know as broken. This is what an older engine will report for a log written by a newer one.
 
 ### Fixed
+- **The Docker image kept the audit log outside its volume.** It wrote the database to `/app/aulite-audit.db`, while every instruction mounts a volume at `/app/data`: replacing the container, as an upgrade does, deleted the audit log. The image now keeps the database and the deployment's signing key in `/app/data` and declares it a volume. **Before replacing a container made from an older image, copy the log out of it:** see [Upgrading](docs/self-hosting.md#upgrading).
+- The server reads `AULITE_DATABASE`. Before, only `aulite verify` and `aulite anchor` did, and could check another database than the one the server wrote.
 - **Report footers.** The footer and page number were printed on the last page only, the number read "Page 2 of 1", and every audit, FRIA and monitoring report ended with an extra blank page. Each page now carries the footer and its number.
 
 ## 0.5.2 "Annals" — 2026-12-29

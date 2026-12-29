@@ -13,6 +13,8 @@ docker run -d \
   el1ght/aulite
 ```
 
+The volume holds the audit log and the deployment's signing key. Upgrading from an image older than 0.6: see [Self-Hosting](self-hosting.md#upgrading) first, or the audit log is lost.
+
 ### Docker Compose
 
 ```yaml
@@ -52,7 +54,7 @@ npm start
 curl http://localhost:3000/health
 
 # Should return:
-# { "status": "ok", "version": "0.3.0", "domains": ["hr"], ... }
+# { "status": "ok", "version": "0.6.0", "codename": "Brief", "domains": ["hr"], ... }
 ```
 
 Open `http://localhost:3000` in a browser to access the dashboard.

@@ -200,6 +200,7 @@ logging:
 async function cliConfig(): Promise<{
   database: string;
   anchor: { enabled: boolean; intervalMinutes: number; rekorUrl: string; keyPath: string };
+  certificate: string | undefined;
 }> {
   const { existsSync, readFileSync } = await import("node:fs");
   const { parse } = await import("yaml");
@@ -213,12 +214,15 @@ async function cliConfig(): Promise<{
     }
   }
 
-  const anchor = { ...DEFAULT_CONFIG.anchor!, ...(raw.anchor ?? {}) };
+  const { defaultStatePaths } = await import("./config/config.js");
+  const state = defaultStatePaths();
+  const anchor = { ...DEFAULT_CONFIG.anchor!, keyPath: state.keyPath, ...(raw.anchor ?? {}) };
   if (process.env.AULITE_REKOR_URL) anchor.rekorUrl = process.env.AULITE_REKOR_URL;
   if (process.env.AULITE_SIGNING_KEY_PATH) anchor.keyPath = process.env.AULITE_SIGNING_KEY_PATH;
-  const database = process.env.AULITE_DATABASE ?? raw.logging?.database ?? DEFAULT_CONFIG.logging.database;
+  const database = process.env.AULITE_DATABASE ?? raw.logging?.database ?? state.database;
+  const certificate: string | undefined = process.env.AULITE_CERTIFICATE ?? raw.subscriber?.certificate;
 
-  return { database, anchor };
+  return { database, anchor, certificate };
 }
 
 async function runVerify(): Promise<void> {
@@ -410,7 +414,10 @@ async function runCertificate(): Promise<void> {
       const config = loadConfig();
       return { certificate: config.subscriber?.certificate, keyPath: config.anchor?.keyPath };
     } catch {
-      return {};
+      // The full configuration needs a provider key. These commands do not:
+      // they must find the same key file the server uses without one.
+      const { anchor, certificate } = await cliConfig();
+      return { certificate, keyPath: anchor.keyPath };
     }
   };
 

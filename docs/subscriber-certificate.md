@@ -31,6 +31,19 @@ aulite certificate request
 
 This prints the public half of the deployment key (creating the key if there is none yet). Send it to Aulite. Back up the key file: a certificate is issued for one key and cannot be moved to another.
 
+In Docker, run it in the container. The key is created in the data volume (`/app/data`), which is also where the certificate file belongs:
+
+```bash
+docker exec aulite aulite certificate request
+
+# when the certificate arrives: put it into the volume and start the container with its path
+docker cp aulite-certificate.json aulite:/app/data/
+docker stop aulite && docker rm aulite
+docker run -d --name aulite ... -v aulite-data:/app/data \
+  -e AULITE_CERTIFICATE=/app/data/aulite-certificate.json el1ght/aulite
+docker exec aulite aulite certificate show
+```
+
 Aulite sends back one JSON file. Point the proxy at it:
 
 ```yaml

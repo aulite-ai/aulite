@@ -56,8 +56,10 @@ Aulite helps you:
 
 ```bash
 docker run -d \
+  --name aulite \
   -p 3000:3000 \
   -e ANTHROPIC_API_KEY=sk-ant-... \
+  -v aulite-data:/app/data \
   el1ght/aulite
 ```
 
