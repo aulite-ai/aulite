@@ -42,3 +42,4 @@ The codename lives in the `codename` field of `package.json`. It appears in the 
 5. Merge into `main`.
 6. Tag the commit on `main`: `git tag -a vX.Y.Z -m 'Aulite X.Y.Z "Codename"'`.
 7. `git push origin main vX.Y.Z`.
+8. Publish the release page from the changelog section: `gh release create vX.Y.Z --verify-tag --title 'vX.Y.Z "Codename"' --notes-file <section>`. Links to files in the notes must be absolute.

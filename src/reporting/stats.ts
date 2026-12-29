@@ -228,8 +228,9 @@ export interface SubscriberUsage {
   stamp: SubscriberStamp | null;
   /**
    * The certificate, if the one stored with the log under the recorded digest
-   * is signed by a trusted Aulite key now. Null means the name in the stamp is
-   * not attested: `problem` says why.
+   * is signed by a trusted Aulite key, was issued for this deployment's key and
+   * covers the dates of the entries. Null means the name in the stamp is not
+   * attested: `problem` says why.
    */
   certificate: SubscriberCertificate | null;
   /** The stored certificate text and signature, for independent verification. */
@@ -243,18 +244,23 @@ export interface SubscriberUsage {
 /**
  * Whose evidence the audit entries of a period are, read from the hash-chained
  * log. The recorded name is not taken on trust: the certificate stored with
- * the log is checked again against the publisher keys.
+ * the log is checked again against the publisher keys and against the key of
+ * the deployment asking (`options.deploymentKey`).
+ *
+ * The caller must have verified the hash chain: the records read here are only
+ * as good as the chain that covers them.
  */
 export function getSubscriberUsage(db: Database.Database, range: DateRange, options: CheckOptions = {}): SubscriberUsage[] {
   const rows = db.prepare(`
     SELECT
-      subscriber as stamp,
+      -- Entries in the older hash format cannot carry a subscriber record.
+      CASE WHEN hash_version IS NULL THEN NULL ELSE subscriber END as stamp,
       COUNT(*) as entries,
       MIN(timestamp) as firstSeen,
       MAX(timestamp) as lastSeen
     FROM audit_entries
     WHERE timestamp >= @from AND timestamp <= @to
-    GROUP BY subscriber
+    GROUP BY stamp
     ORDER BY firstSeen ASC
   `).all({ from: range.from, to: range.to }) as Array<{
     stamp: string | null;
@@ -280,7 +286,10 @@ export function getSubscriberUsage(db: Database.Database, range: DateRange, opti
     }
 
     const checked = checkCertificate(stored, options);
-    const signed = checked.status === "verified" || checked.status === "expired";
+    // Signed by Aulite and issued for this deployment's key. Whether it is in
+    // force today does not matter here; whether it was when the entries were
+    // written is checked below.
+    const signed = checked.status === "verified" || checked.status === "expired" || checked.status === "not-yet-valid";
     // The stamp is covered by the entry hash; the certificate must be the one it names.
     const matches =
       checked.digest === stamp.digest &&
@@ -292,6 +301,12 @@ export function getSubscriberUsage(db: Database.Database, range: DateRange, opti
         ? checked.problem ?? "the certificate is not signed by a trusted Aulite key"
         : "the stored certificate is not the one these entries name";
       return { stamp, certificate: null, file: null, problem, ...usage };
+    }
+    // Entries recorded as written under a valid certificate must be dated inside its period.
+    const firstDay = row.firstSeen.slice(0, 10);
+    const lastDay = row.lastSeen.slice(0, 10);
+    if (stamp.status === "verified" && (firstDay < checked.certificate.issuedAt || lastDay > checked.certificate.validUntil)) {
+      return { stamp, certificate: null, file: null, problem: "entries are dated outside the certificate's validity period", ...usage };
     }
     return { stamp, certificate: checked.certificate, file: stored, problem: null, ...usage };
   });

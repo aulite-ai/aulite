@@ -1,16 +1,18 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync, type KeyObject } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import {
-  CERTIFICATE_TYPE, checkCertificate, certificateAt, issueCertificate, parseCertificate, parseSubscriberStamp,
-  readCertificate, subscriberStamp, type CertificateFields, type CertificateFile,
+  CERTIFICATE_TYPE, STATEMENT_TYPE, checkCertificate, certificateAt, deploymentKeyFingerprint, deploymentKeyOf,
+  issueCertificate, parseCertificate, parseSubscriberStamp, readCertificate, signReportStatement, subscriberStamp,
+  verifyReportStatement, type CertificateFields, type CertificateFile, type ReportStatement,
 } from "../src/attestation/certificate.js";
 import { generateContentKeyPair, isPublisherSignature, signAsPublisher } from "../src/rules/content-pack.js";
 import { initDatabase } from "../src/logging/schema.js";
 import { AuditLog } from "../src/logging/audit-log.js";
+import { hashAuditEntry } from "../src/utils/hash.js";
 import { getSubscriberUsage } from "../src/reporting/stats.js";
 import { generateAuditReport } from "../src/reporting/audit-report.js";
 import { createServer } from "../src/proxy/server.js";
@@ -20,7 +22,12 @@ const publisher = generateContentKeyPair();
 const stranger = generateContentKeyPair();
 const trustedKeys = [publisher.publicKeyPem];
 const during = new Date("2027-06-01T12:00:00Z");
-const options = { trustedKeys, now: during };
+
+/** The signing key of the deployment the certificates below are issued for, and of another one. */
+const deployment = generateKeyPairSync("ec", { namedCurve: "P-256" });
+const elsewhere = generateKeyPairSync("ec", { namedCurve: "P-256" });
+const deploymentKey = deploymentKeyOf(deployment.publicKey);
+const options = { trustedKeys, now: during, deploymentKey };
 
 const fields: CertificateFields = {
   serial: "AUL-2027-0001",
@@ -29,6 +36,7 @@ const fields: CertificateFields = {
   plan: "team",
   issuedAt: "2027-01-10",
   validUntil: "2028-01-09",
+  deploymentKey,
 };
 
 const issued = (overrides: Partial<CertificateFields> = {}, key = publisher.privateKeyPem): CertificateFile =>
@@ -54,12 +62,45 @@ describe("Subscriber certificate", () => {
 
   it("is valid through its last day and expired from the next", () => {
     const file = issued();
-    expect(checkCertificate(file, { trustedKeys, now: new Date("2028-01-09T23:59:59Z") }).status).toBe("verified");
+    expect(checkCertificate(file, { ...options, now: new Date("2028-01-09T23:59:59Z") }).status).toBe("verified");
 
-    const after = checkCertificate(file, { trustedKeys, now: new Date("2028-01-10T00:00:00Z") });
+    const after = checkCertificate(file, { ...options, now: new Date("2028-01-10T00:00:00Z") });
     expect(after.status).toBe("expired");
     expect(after.problem).toContain("2028-01-09");
     expect(after.certificate?.subscriber).toBe(fields.subscriber);
+  });
+
+  it("is not accepted before its first day", () => {
+    const file = issued();
+    const before = checkCertificate(file, { ...options, now: new Date("2027-01-09T23:59:59Z") });
+    expect(before.status).toBe("not-yet-valid");
+    expect(before.problem).toContain("2027-01-10");
+    expect(subscriberStamp(before)).toBeNull();
+
+    expect(checkCertificate(file, { ...options, now: new Date("2027-01-10T00:00:00Z") }).status).toBe("verified");
+    expect(certificateAt(before, during).status).toBe("verified");
+    expect(certificateAt(checkCertificate(file, options), new Date("2026-01-01T00:00:00Z")).status).toBe("not-yet-valid");
+  });
+
+  it("counts only on the deployment whose key it names", () => {
+    const file = issued();
+
+    const otherDeployment = checkCertificate(file, { ...options, deploymentKey: deploymentKeyOf(elsewhere.publicKey) });
+    expect(otherDeployment.status).toBe("unbound");
+    expect(otherDeployment.problem).toBe("the certificate was issued for another deployment key");
+    expect(subscriberStamp(otherDeployment)).toBeNull();
+
+    for (const none of [undefined, null, ""]) {
+      const noKey = checkCertificate(file, { trustedKeys, now: during, deploymentKey: none });
+      expect(noKey.status).toBe("unbound");
+      expect(subscriberStamp(noKey)).toBeNull();
+    }
+
+    // A private key gives the same public form as its public half.
+    expect(deploymentKeyOf(deployment.privateKey)).toBe(deploymentKey);
+    expect(deploymentKeyFingerprint(deploymentKey)).toMatch(/^[0-9a-f]{64}$/);
+    // Time does not turn an unbound certificate into an accepted one.
+    expect(certificateAt(otherDeployment, during).status).toBe("unbound");
   });
 
   it("follows the calendar when it is judged again later", () => {
@@ -123,6 +164,13 @@ describe("Subscriber certificate", () => {
     ["a date that does not exist", JSON.stringify({ type: CERTIFICATE_TYPE, format: 1, ...fields, validUntil: "2028-02-30" })],
     ["a date in another notation", JSON.stringify({ type: CERTIFICATE_TYPE, format: 1, ...fields, issuedAt: "10.01.2027" })],
     ["an end before the start", JSON.stringify({ type: CERTIFICATE_TYPE, format: 1, ...fields, validUntil: "2026-12-31" })],
+    ["no deployment key", JSON.stringify({ type: CERTIFICATE_TYPE, format: 1, ...fields, deploymentKey: undefined })],
+    ["a deployment key that is not a key", JSON.stringify({ type: CERTIFICATE_TYPE, format: 1, ...fields, deploymentKey: "bm90IGEga2V5" })],
+    ["a deployment key in another spelling", JSON.stringify({ type: CERTIFICATE_TYPE, format: 1, ...fields, deploymentKey: ` ${deploymentKey}` })],
+    ["an RSA deployment key", JSON.stringify({
+      type: CERTIFICATE_TYPE, format: 1, ...fields,
+      deploymentKey: (generateKeyPairSync("rsa", { modulusLength: 2048 }).publicKey.export({ type: "spki", format: "der" }) as Buffer).toString("base64"),
+    })],
   ])("is invalid with %s, even when properly signed", (_name, text) => {
     expect(typeof parseCertificate(text)).toBe("string");
 
@@ -152,6 +200,7 @@ describe("Subscriber certificate", () => {
     expect(() => issued({ validUntil: "2026-01-01" })).toThrow(/ends before it starts/);
     expect(() => issued({ subscriber: "ACME\nGmbH" })).toThrow(/subscriber name/);
     expect(() => issued({ serial: "" })).toThrow(/serial/);
+    expect(() => issued({ deploymentKey: "" })).toThrow(/deployment key/);
     expect(() => issued({}, "not a key")).toThrow();
   });
 
@@ -185,7 +234,7 @@ describe("Subscriber certificate", () => {
       writeFileSync(path, `${JSON.stringify(issued(), null, 2)}\n`);
       expect(readCertificate(path, options)).toMatchObject({ status: "verified", certificate: { serial: fields.serial } });
       // With the keys built into Aulite, a certificate from a test key is not accepted.
-      expect(readCertificate(path).status).toBe("untrusted");
+      expect(readCertificate(path, { deploymentKey }).status).toBe("untrusted");
     });
   });
 
@@ -205,13 +254,48 @@ describe("Subscriber certificate", () => {
   });
 });
 
+describe("Report statement", () => {
+  const statement: ReportStatement = {
+    type: STATEMENT_TYPE, format: 1, report: "art12-audit", from: "2027-01-01", to: "2027-06-30",
+    generatedAt: "2027-07-01T08:00:00.000Z",
+    chain: { valid: true, entries: 1200, headSequence: 1200, headHash: "a".repeat(64) },
+    periodEntries: 800, certificates: ["b".repeat(64)],
+  };
+
+  it("is signed by the deployment key and by no other", () => {
+    const signed = signReportStatement(statement, deployment.privateKey);
+    expect(JSON.parse(signed.statement)).toEqual(statement);
+    expect(verifyReportStatement(signed.statement, signed.signature, deploymentKey)).toBe(true);
+
+    expect(verifyReportStatement(signed.statement, signed.signature, deploymentKeyOf(elsewhere.publicKey))).toBe(false);
+    expect(verifyReportStatement(signed.statement.replace("800", "900"), signed.signature, deploymentKey)).toBe(false);
+    expect(verifyReportStatement(signed.statement, "", deploymentKey)).toBe(false);
+    expect(verifyReportStatement(signed.statement, signed.signature, "not a key")).toBe(false);
+  });
+
+  it("works with a P-384 deployment key", () => {
+    const p384 = generateKeyPairSync("ec", { namedCurve: "P-384" });
+    const signed = signReportStatement(statement, p384.privateKey);
+    expect(verifyReportStatement(signed.statement, signed.signature, deploymentKeyOf(p384.publicKey))).toBe(true);
+  });
+
+  it("is not a signature over the bare text, which is how chain heads are signed", async () => {
+    const { verify } = await import("node:crypto");
+    const signed = signReportStatement(statement, deployment.privateKey);
+    expect(verify("sha256", Buffer.from(signed.statement, "utf8"), deployment.publicKey, Buffer.from(signed.signature, "base64"))).toBe(false);
+  });
+});
+
 describe("Subscriber certificate in the audit log", () => {
   let db: Database.Database;
   let auditLog: AuditLog;
   const entry = { requestBody: "req", responseBody: "res", provider: "openai", model: "gpt-4" };
   const range = { from: "2000-01-01", to: "2100-01-01" };
 
-  const info = checkCertificate(issued(), options);
+  // Entries are written with the real clock, so this certificate covers the real present.
+  const current = { issuedAt: "2020-01-01", validUntil: "2099-12-31" };
+  const today = { trustedKeys, deploymentKey };
+  const info = checkCertificate(issued(current), today);
   const stamp = subscriberStamp(info) as string;
 
   beforeEach(() => {
@@ -237,11 +321,43 @@ describe("Subscriber certificate in the audit log", () => {
     let now = during;
     auditLog.setSubscriber(() => subscriberStamp(certificateAt(info, now)));
     auditLog.append(entry);
-    now = new Date("2028-06-01T00:00:00Z");
+    now = new Date("2100-06-01T00:00:00Z");
     auditLog.append(entry);
 
     expect(stored().map((s) => parseSubscriberStamp(s)?.status)).toEqual(["verified", "expired"]);
     expect(auditLog.verify().valid).toBe(true);
+  });
+
+  it("judges the certificate at the entry's own timestamp", () => {
+    const seen: Date[] = [];
+    auditLog.setSubscriber((at) => { seen.push(at); return null; });
+    auditLog.append(entry);
+    const row = db.prepare("SELECT timestamp FROM audit_entries").get() as { timestamp: string };
+    expect(seen).toHaveLength(1);
+    expect(seen[0].toISOString()).toBe(row.timestamp);
+  });
+
+  it("rejects a subscriber record on an entry written before records existed", () => {
+    // An entry exactly as 0.5 wrote it: no hash version, hash over the older set of fields.
+    const legacy = {
+      id: "00000000-0000-4000-8000-000000000009", sequence: 1, timestamp: "2026-12-29T10:00:00.000Z", prevHash: "0",
+      requestBody: "req", responseBody: null, provider: "openai", model: "gpt-4",
+      riskScore: 0, riskLevel: "none", actionTaken: "pass", checksJson: "[]",
+    };
+    db.prepare(`INSERT INTO audit_entries (id, sequence, timestamp, prev_hash, entry_hash, request_body, response_body,
+        provider, model, risk_score, risk_level, action_taken, checks_json)
+      VALUES (@id, @sequence, @timestamp, @prevHash, @entryHash, @requestBody, @responseBody,
+        @provider, @model, @riskScore, @riskLevel, @actionTaken, @checksJson)`).run({ ...legacy, entryHash: hashAuditEntry(legacy) });
+    expect(new AuditLog(db).verify()).toEqual({ valid: true, entriesChecked: 1 });
+
+    auditLog.rememberCertificate(info.digest as string, info.file as CertificateFile);
+    db.prepare("UPDATE audit_entries SET subscriber = ? WHERE sequence = 1").run(stamp);
+
+    expect(new AuditLog(db).verify()).toMatchObject({ valid: false, brokenAt: 1 });
+    // And the report data does not read a record from such an entry at all.
+    expect(getSubscriberUsage(db, range, options)).toEqual([
+      expect.objectContaining({ stamp: null, certificate: null, entries: 1 }),
+    ]);
   });
 
   it("detects a subscriber record that was rewritten, removed or added", () => {
@@ -273,13 +389,13 @@ describe("Subscriber certificate in the audit log", () => {
 
     expect(db.prepare("SELECT COUNT(*) AS n FROM subscriber_certificates").get()).toEqual({ n: 1 });
 
-    const usage = getSubscriberUsage(db, range, options);
+    const usage = getSubscriberUsage(db, range, today);
     expect(usage).toHaveLength(2);
     expect(usage.find((u) => u.stamp === null)).toMatchObject({ entries: 1, certificate: null, problem: null });
     expect(usage.find((u) => u.stamp !== null)).toMatchObject({
       entries: 2,
       problem: null,
-      certificate: { subscriber: fields.subscriber, serial: fields.serial, validUntil: fields.validUntil },
+      certificate: { subscriber: fields.subscriber, serial: fields.serial, validUntil: current.validUntil },
       file: info.file,
     });
   });
@@ -289,7 +405,7 @@ describe("Subscriber certificate in the audit log", () => {
     auditLog.setSubscriber(stamp);
     auditLog.append(entry);
 
-    const later = getSubscriberUsage(db, range, { trustedKeys, now: new Date("2031-01-01T00:00:00Z") });
+    const later = getSubscriberUsage(db, range, { ...today, now: new Date("2101-01-01T00:00:00Z") });
     expect(later[0]).toMatchObject({ problem: null, certificate: { subscriber: fields.subscriber } });
   });
 
@@ -298,21 +414,27 @@ describe("Subscriber certificate in the audit log", () => {
     auditLog.append(entry);
 
     // The certificate is not with the log.
-    expect(getSubscriberUsage(db, range, options)[0]).toMatchObject({
+    expect(getSubscriberUsage(db, range, today)[0]).toMatchObject({
       certificate: null, file: null, problem: "the certificate is not stored with the audit log",
     });
 
     // The certificate is there, but Aulite's keys did not sign it.
     auditLog.rememberCertificate(info.digest as string, info.file as CertificateFile);
-    expect(getSubscriberUsage(db, range, { now: during })[0]).toMatchObject({
+    expect(getSubscriberUsage(db, range, { deploymentKey })[0]).toMatchObject({
       certificate: null, problem: "the certificate is not signed by a trusted Aulite key",
     });
-    expect(getSubscriberUsage(db, range, options)[0].certificate).not.toBeNull();
+    expect(getSubscriberUsage(db, range, today)[0].certificate).not.toBeNull();
+
+    // The certificate is genuine, but this deployment does not hold the key it names.
+    expect(getSubscriberUsage(db, range, { trustedKeys, deploymentKey: deploymentKeyOf(elsewhere.publicKey) })[0]).toMatchObject({
+      certificate: null, file: null, problem: "the certificate was issued for another deployment key",
+    });
+    expect(getSubscriberUsage(db, range, { trustedKeys })[0].certificate).toBeNull();
 
     // The stored certificate was swapped for another genuine one.
-    const other = checkCertificate(issued({ serial: "AUL-2027-0002", subscriber: "Other AG" }), options);
+    const other = checkCertificate(issued({ ...current, serial: "AUL-2027-0002", subscriber: "Other AG" }), today);
     db.prepare("UPDATE subscriber_certificates SET certificate = ?, signature = ?").run(other.file?.certificate, other.file?.signature);
-    expect(getSubscriberUsage(db, range, options)[0]).toMatchObject({
+    expect(getSubscriberUsage(db, range, today)[0]).toMatchObject({
       certificate: null, problem: "the stored certificate is not the one these entries name",
     });
   });
@@ -325,7 +447,7 @@ describe("Subscriber certificate in the audit log", () => {
     auditLog.setSubscriber("not a stamp");
     auditLog.append(entry);
 
-    const usage = getSubscriberUsage(db, range, options);
+    const usage = getSubscriberUsage(db, range, today);
     expect(usage.find((u) => u.stamp?.subscriber === "Other AG")).toMatchObject({
       certificate: null, problem: "the stored certificate is not the one these entries name",
     });
@@ -334,19 +456,96 @@ describe("Subscriber certificate in the audit log", () => {
     });
   });
 
-  it("puts the holder into the Art. 12 report without failing on any of these cases", async () => {
+  it("does not attest entries dated outside the certificate's period", () => {
+    // A genuine certificate for 2027, recorded as valid on entries written today.
+    const narrow = checkCertificate(issued(), options);
+    auditLog.rememberCertificate(narrow.digest as string, narrow.file as CertificateFile);
+    auditLog.setSubscriber(subscriberStamp(narrow));
+    auditLog.append(entry);
+
+    expect(getSubscriberUsage(db, range, today)[0]).toMatchObject({
+      certificate: null, problem: "entries are dated outside the certificate's validity period",
+    });
+  });
+
+  async function render(pdf: PDFKit.PDFDocument): Promise<Buffer> {
+    const chunks: Buffer[] = [];
+    pdf.on("data", (chunk: Buffer) => chunks.push(chunk));
+    await new Promise((done) => pdf.on("end", done));
+    return Buffer.concat(chunks);
+  }
+
+  function signer(key: KeyObject = deployment.privateKey) {
+    const statements: ReportStatement[] = [];
+    return {
+      statements,
+      signStatement: (statement: ReportStatement) => {
+        statements.push(statement);
+        return signReportStatement(statement, key);
+      },
+    };
+  }
+
+  it("has the deployment sign what the Art. 12 report states", async () => {
     auditLog.append(entry);
     auditLog.rememberCertificate(info.digest as string, info.file as CertificateFile);
     auditLog.setSubscriber(stamp);
     auditLog.append(entry);
-    auditLog.setSubscriber(JSON.stringify({ ...JSON.parse(stamp), digest: "f".repeat(64) }));
     auditLog.append(entry);
 
-    const pdf = generateAuditReport(db, range, options);
-    const chunks: Buffer[] = [];
-    pdf.on("data", (chunk: Buffer) => chunks.push(chunk));
-    await new Promise((done) => pdf.on("end", done));
-    expect(Buffer.concat(chunks).subarray(0, 5).toString()).toBe("%PDF-");
+    const { statements, signStatement } = signer();
+    const pdf = await render(generateAuditReport(db, range, { ...today, signStatement }));
+    expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
+
+    const head = auditLog.getChainHead();
+    expect(statements).toHaveLength(1);
+    expect(statements[0]).toMatchObject({
+      type: STATEMENT_TYPE, format: 1, report: "art12-audit", from: range.from, to: range.to,
+      chain: { valid: true, entries: 3, headSequence: head.sequence, headHash: head.hash },
+      periodEntries: 3,
+      certificates: [info.digest],
+    });
+  });
+
+  it.each([
+    ["no entry was recorded under a certificate", (log: AuditLog) => { log.append(entry); }],
+    ["the certificate belongs to another deployment", (log: AuditLog) => {
+      const foreign = checkCertificate(issued({ ...current, deploymentKey: deploymentKeyOf(elsewhere.publicKey) }), { trustedKeys, deploymentKey: deploymentKeyOf(elsewhere.publicKey) });
+      log.rememberCertificate(foreign.digest as string, foreign.file as CertificateFile);
+      log.setSubscriber(subscriberStamp(foreign));
+      log.append(entry);
+    }],
+    ["the audit chain is broken", (log: AuditLog) => {
+      log.rememberCertificate(info.digest as string, info.file as CertificateFile);
+      log.setSubscriber(stamp);
+      log.append(entry);
+      log.append(entry);
+      db.prepare("UPDATE audit_entries SET request_body = 'rewritten' WHERE sequence = 1").run();
+    }],
+  ])("does not ask for a signature when %s", async (_name, arrange) => {
+    arrange(auditLog);
+    const { statements, signStatement } = signer();
+    const pdf = await render(generateAuditReport(db, range, { ...today, signStatement }));
+    expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
+    expect(statements).toHaveLength(0);
+  });
+
+  it("does not sign a period that is not a date", async () => {
+    auditLog.rememberCertificate(info.digest as string, info.file as CertificateFile);
+    auditLog.setSubscriber(stamp);
+    auditLog.append(entry);
+
+    const { statements, signStatement } = signer();
+    await render(generateAuditReport(db, { from: "0", to: 'z"; anything' }, { ...today, signStatement }));
+    expect(statements).toHaveLength(0);
+  });
+
+  it("generates the report without a signer", async () => {
+    auditLog.rememberCertificate(info.digest as string, info.file as CertificateFile);
+    auditLog.setSubscriber(stamp);
+    auditLog.append(entry);
+    expect((await render(generateAuditReport(db, range, today))).subarray(0, 5).toString()).toBe("%PDF-");
+    expect((await render(generateAuditReport(db, range))).subarray(0, 5).toString()).toBe("%PDF-");
   });
 });
 
@@ -354,6 +553,11 @@ describe("Subscriber certificate in the proxy", () => {
   let dir: string;
   let db: Database.Database;
   let auditLog: AuditLog;
+
+  /** Put the deployment's private key where the config says it is. */
+  function installKey(key: KeyObject = deployment.privateKey): void {
+    writeFileSync(join(dir, "deployment-key.pem"), key.export({ type: "pkcs8", format: "pem" }) as string, { mode: 0o600 });
+  }
 
   function config(certificate?: string): AuliteConfig {
     return {
@@ -366,6 +570,7 @@ describe("Subscriber certificate in the proxy", () => {
         thresholds: { warn: 4, block: 7 },
       },
       subscriber: certificate ? { certificate } : undefined,
+      anchor: { enabled: false, intervalMinutes: 60, rekorUrl: "http://rekor.invalid", keyPath: join(dir, "deployment-key.pem") },
       logging: { database: ":memory:", retentionDays: 365 },
     };
   }
@@ -392,17 +597,22 @@ describe("Subscriber certificate in the proxy", () => {
   const recorded = () => db.prepare("SELECT subscriber FROM audit_entries").get() as { subscriber: string | null };
 
   it("records evidence without a certificate when none is installed", async () => {
-    const app = createServer(config(), auditLog, "0.0.0", options);
+    installKey();
+    const app = createServer(config(), auditLog, "0.0.0", { trustedKeys });
     expect((await (await app.request("/health")).json()).subscriberCertificate).toBe("none");
 
     await oneRequest(app);
     expect(recorded().subscriber).toBeNull();
   });
 
+  const present = { issuedAt: "2020-01-01", validUntil: "2099-12-31" };
+  const usageNow = () => getSubscriberUsage(db, { from: "2000-01-01", to: "2100-01-01" }, { trustedKeys, deploymentKey });
+
   it("records a verified certificate on every entry and keeps it with the log", async () => {
+    installKey();
     const path = join(dir, "aulite-certificate.json");
-    writeFileSync(path, JSON.stringify(issued()));
-    const app = createServer(config(path), auditLog, "0.0.0", options);
+    writeFileSync(path, JSON.stringify(issued(present)));
+    const app = createServer(config(path), auditLog, "0.0.0", { trustedKeys });
 
     const health = await (await app.request("/health")).json();
     expect(health.subscriberCertificate).toBe("verified");
@@ -410,11 +620,16 @@ describe("Subscriber certificate in the proxy", () => {
 
     await oneRequest(app);
     expect(parseSubscriberStamp(recorded().subscriber)).toMatchObject({ serial: fields.serial, status: "verified" });
-    expect(getSubscriberUsage(db, { from: "2000-01-01", to: "2100-01-01" }, options)[0].certificate?.subscriber).toBe(fields.subscriber);
+    expect(usageNow()[0].certificate?.subscriber).toBe(fields.subscriber);
     expect(auditLog.verify().valid).toBe(true);
+
+    const report = await app.request("/api/reports/audit?from=2000-01-01&to=2100-01-01");
+    expect(report.status).toBe(200);
+    expect(report.headers.get("content-type")).toBe("application/pdf");
   });
 
   it("records an expired certificate as expired and does not stop working", async () => {
+    installKey();
     const path = join(dir, "aulite-certificate.json");
     writeFileSync(path, JSON.stringify(issued({ issuedAt: "2020-01-01", validUntil: "2020-12-31" })));
     const app = createServer(config(path), auditLog, "0.0.0", { trustedKeys });
@@ -425,16 +640,39 @@ describe("Subscriber certificate in the proxy", () => {
   });
 
   it.each([
-    ["signed by someone else", () => JSON.stringify(issued({}, stranger.privateKeyPem)), "untrusted"],
-    ["unreadable", () => "{ not json", "invalid"],
-  ])("leaves no subscriber record for a certificate that is %s", async (_name, content, status) => {
+    ["signed by someone else", () => JSON.stringify(issued(present, stranger.privateKeyPem)), () => installKey(), "untrusted"],
+    ["unreadable", () => "{ not json", () => installKey(), "invalid"],
+    ["not valid yet", () => JSON.stringify(issued({ issuedAt: "2098-01-01", validUntil: "2099-12-31" })), () => installKey(), "not-yet-valid"],
+    ["copied from another deployment", () => JSON.stringify(issued(present)), () => installKey(elsewhere.privateKey), "unbound"],
+    ["installed where there is no deployment key", () => JSON.stringify(issued(present)), () => undefined, "unbound"],
+  ])("leaves no subscriber record for a certificate that is %s", async (_name, content, arrangeKey, status) => {
+    arrangeKey();
     const path = join(dir, "aulite-certificate.json");
     writeFileSync(path, content());
-    const app = createServer(config(path), auditLog, "0.0.0", options);
+    const app = createServer(config(path), auditLog, "0.0.0", { trustedKeys });
 
     expect((await (await app.request("/health")).json()).subscriberCertificate).toBe(status);
     await oneRequest(app);
     expect(recorded().subscriber).toBeNull();
     expect(db.prepare("SELECT COUNT(*) AS n FROM subscriber_certificates").get()).toEqual({ n: 0 });
+
+    const report = await app.request("/api/reports/audit?from=2000-01-01&to=2100-01-01");
+    expect(report.status).toBe(200);
+  });
+
+  it("does not create a deployment key as a side effect", async () => {
+    const path = join(dir, "aulite-certificate.json");
+    writeFileSync(path, JSON.stringify(issued(present)));
+    createServer(config(path), auditLog, "0.0.0", { trustedKeys });
+    createServer(config(), auditLog, "0.0.0", { trustedKeys });
+    const { existsSync } = await import("node:fs");
+    expect(existsSync(join(dir, "deployment-key.pem"))).toBe(false);
+  });
+
+  it("ignores a report period that is not a date", async () => {
+    const app = createServer(config(), auditLog, "0.0.0", { trustedKeys });
+    const report = await app.request(`/api/reports/audit?from=${encodeURIComponent('2027"; filename="x')}&to=never`);
+    expect(report.status).toBe(200);
+    expect(report.headers.get("content-disposition")).toMatch(/^attachment; filename="aulite-audit-report-\d{4}-\d{2}-\d{2}\.pdf"$/);
   });
 });

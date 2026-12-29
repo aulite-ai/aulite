@@ -105,6 +105,18 @@ function rowToRecord(r: AnchorRow): AnchorRecord {
   };
 }
 
+/** The deployment's signing key if it exists at `path`, or null. Never creates one. */
+export function loadSigningKey(path = DEFAULT_KEY_PATH): SigningKey | null {
+  if (!existsSync(path)) return null;
+  try {
+    const privateKey = createPrivateKey(readFileSync(path, "utf-8"));
+    const publicKey = createPublicKey(privateKey);
+    return { privateKey, publicKey, publicKeyPem: publicKey.export({ type: "spki", format: "pem" }) as string };
+  } catch {
+    return null;
+  }
+}
+
 export function loadOrCreateSigningKey(path = DEFAULT_KEY_PATH): SigningKey {
   if (existsSync(path)) {
     const privateKey = createPrivateKey(readFileSync(path, "utf-8"));

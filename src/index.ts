@@ -9,8 +9,8 @@ import { AuditLog } from "./logging/audit-log.js";
 import { createServer } from "./proxy/server.js";
 import { loadRulePacks, resolveRulesDir } from "./rules/loader.js";
 import { getContentPack } from "./rules/content-pack.js";
-import { readCertificate } from "./attestation/certificate.js";
-import { Anchorer, loadOrCreateSigningKey } from "./logging/anchor.js";
+import { readCertificate, deploymentKeyOf } from "./attestation/certificate.js";
+import { Anchorer, loadOrCreateSigningKey, loadSigningKey, DEFAULT_KEY_PATH } from "./logging/anchor.js";
 import { printBanner, logger } from "./utils/logger.js";
 import { readVersionInfo } from "./version.js";
 
@@ -29,9 +29,15 @@ function main(): void {
     logger.warn("Rule content differs from its manifest", { problems: contentPack.problems.slice(0, 10) });
   }
 
-  const certificate = readCertificate(config.subscriber?.certificate);
-  if (certificate.status === "invalid" || certificate.status === "untrusted") {
-    logger.warn("Subscriber certificate not accepted; evidence is recorded without it", { problem: certificate.problem });
+  const deploymentKey = config.subscriber?.certificate ? loadSigningKey(config.anchor?.keyPath ?? DEFAULT_KEY_PATH) : null;
+  const certificate = readCertificate(config.subscriber?.certificate, {
+    deploymentKey: deploymentKey ? deploymentKeyOf(deploymentKey.publicKey) : null,
+  });
+  if (certificate.status === "invalid" || certificate.status === "untrusted" || certificate.status === "unbound" || certificate.status === "not-yet-valid") {
+    logger.warn("Subscriber certificate not accepted; evidence is recorded without it", {
+      status: certificate.status,
+      problem: certificate.problem,
+    });
   } else if (certificate.status === "expired") {
     logger.warn("Subscriber certificate has expired; entries are recorded as written under an expired certificate", {
       serial: certificate.certificate?.serial,

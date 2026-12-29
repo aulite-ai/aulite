@@ -2,16 +2,30 @@ import type Database from "better-sqlite3";
 import { createDoc, header, sectionTitle, paragraph, keyValue, table, footer } from "./pdf.js";
 import { getOverviewStats, getTopCategories, getTopArticleViolations, getTimeSeries, getProviderStats, getContentPackUsage, getSubscriberUsage, type DateRange } from "./stats.js";
 import { listAnchors, verifyAnchorsAgainstChain } from "../logging/anchor.js";
-import type { CheckOptions } from "../attestation/certificate.js";
+import { verifyChain } from "../logging/audit-log.js";
+import { STATEMENT_TYPE, deploymentKeyFingerprint, type CheckOptions, type ReportStatement } from "../attestation/certificate.js";
 
 /**
  * Generate an EU AI Act Art. 12 Compliance Audit Report.
  * Provides evidence of continuous monitoring and record-keeping.
  */
+/** What a report needs to say whose evidence it is, and to have the deployment sign for it. */
+export interface ReportAttestation extends CheckOptions {
+  /** Signs the report statement with the deployment's private key. Absent: the report is not signed. */
+  signStatement?: (statement: ReportStatement) => { statement: string; signature: string };
+}
+
+const DATE_LIKE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?Z?)?$/;
+
+/** base64 in lines, for printing: line breaks and spaces in base64 carry no meaning. */
+function inGroups(base64: string): string {
+  return (base64.match(/.{1,76}/g) ?? []).join("\n");
+}
+
 export function generateAuditReport(
   db: Database.Database,
   range: DateRange,
-  certificateOptions: CheckOptions = {},
+  attestation: ReportAttestation = {},
 ): PDFKit.PDFDocument {
   const overview = getOverviewStats(db, range);
   const topCategories = getTopCategories(db, range, 15);
@@ -131,6 +145,15 @@ export function generateAuditReport(
     "the hash of the previous entry, creating a tamper-evident chain of custody. The integrity " +
     "of the complete audit trail can be verified at any time via the /verify endpoint.",
   );
+  // Checked for this report, not assumed: every entry hash is recomputed.
+  const chain = verifyChain(db);
+  keyValue(
+    doc,
+    "Chain check for this report",
+    chain.valid
+      ? `VALID — ${chain.entriesChecked} entries recomputed`
+      : `BROKEN at entry ${chain.brokenAt} — the audit trail was altered or is damaged`,
+  );
   keyValue(doc, "Hash Algorithm", "SHA-256");
   keyValue(doc, "Storage Format", "Append-only SQLite with WAL mode");
   keyValue(doc, "Retention Policy", "Per Art. 26(6): minimum 6 months; Art. 11: technical docs 10 years");
@@ -199,24 +222,35 @@ export function generateAuditReport(
 
   sectionTitle(doc, "10. Evidence Holder");
   paragraph(doc,
-    "A subscriber certificate names the organisation this evidence belongs to. Aulite issues and signs " +
-    "it. Each audit entry records the certificate it was written under, as part of the entry's hash, " +
-    "and the certificate is stored with the audit log. For this report the stored certificate was " +
-    "checked again against the publisher keys built into Aulite. Evidence without a certificate is " +
-    "complete evidence; it does not carry Aulite's statement of whose it is.",
+    "A subscriber certificate ties an organisation to the signing key of one deployment. Aulite issues " +
+    "and signs it. Each audit entry records the certificate it was written under, as part of the " +
+    "entry's hash, and the certificate is stored with the audit log. For this report the stored " +
+    "certificate was checked again: against the publisher keys built into Aulite, against the key of " +
+    "the deployment that generated the report, and against the dates of the entries. Evidence without " +
+    "a certificate is complete evidence; it does not carry Aulite's statement of whose it is.",
   );
 
-  const holders = getSubscriberUsage(db, range, certificateOptions);
+  const holders = getSubscriberUsage(db, range, attestation);
+  const attested = chain.valid ? holders.filter((h) => h.certificate && h.file && h.stamp) : [];
+
   if (holders.length > 0) {
     const holderRows = holders.map((h) => [
-      h.certificate ? h.certificate.subscriber : h.stamp ? `${h.stamp.subscriber} (not verified)` : "No subscriber certificate",
+      attested.includes(h) && h.certificate
+        ? h.certificate.subscriber
+        : h.stamp ? `${h.stamp.subscriber} (not verified)` : "No subscriber certificate",
       h.stamp?.serial ?? "—",
       h.stamp ? (h.stamp.status === "verified" ? "Valid" : "Expired") : "—",
-      h.certificate ? "Signed by Aulite" : h.stamp ? "Not verified" : "—",
+      attested.includes(h) ? "Verified" : h.stamp ? "Not verified" : "—",
       String(h.entries),
     ]);
     table(doc, ["Subscriber", "Certificate", "When recorded", "Checked for this report", "Entries"], holderRows, [160, 95, 75, 115, 50]);
 
+    if (!chain.valid && holders.some((h) => h.stamp)) {
+      paragraph(doc,
+        "The audit chain does not verify (section 7), so nothing recorded in it is attested. " +
+        "The names above are claims.",
+      );
+    }
     for (const h of holders) {
       if (h.stamp && h.problem) {
         paragraph(doc, `Certificate ${h.stamp.serial} could not be verified: ${h.problem}. The name it carries is a claim, not an attestation.`);
@@ -225,8 +259,12 @@ export function generateAuditReport(
       }
     }
 
+    // base64 material for checking the report elsewhere. It goes on a page of
+    // its own, so that no block is cut in two by a page break and a footer.
+    const material: Array<[label: string, base64: string]> = [];
+
     const shown = new Set<string>();
-    for (const h of holders) {
+    for (const h of attested) {
       if (!h.certificate || !h.file || !h.stamp || shown.has(h.stamp.digest)) continue;
       shown.add(h.stamp.digest);
       doc.moveDown(0.5);
@@ -235,11 +273,61 @@ export function generateAuditReport(
       keyValue(doc, "Certificate", `${h.certificate.serial} (${h.certificate.plan})`);
       keyValue(doc, "Valid", `${h.certificate.issuedAt} to ${h.certificate.validUntil}`);
       keyValue(doc, "Certificate SHA-256", h.stamp.digest);
-      // Printed in full, in base64, so that the signature can be checked without
-      // this deployment: line breaks and spaces in base64 carry no meaning.
-      const inGroups = (base64: string) => (base64.match(/.{1,76}/g) ?? []).join("\n");
-      paragraph(doc, `Certificate (base64 of its UTF-8 text):\n${inGroups(Buffer.from(h.file.certificate, "utf8").toString("base64"))}`);
-      paragraph(doc, `Signature (ECDSA P-384 with SHA-384, base64):\n${inGroups(h.file.signature)}`);
+      keyValue(doc, "Deployment key SHA-256", deploymentKeyFingerprint(h.certificate.deploymentKey));
+      material.push(
+        [`Certificate ${h.certificate.serial} (base64 of its UTF-8 text)`, Buffer.from(h.file.certificate, "utf8").toString("base64")],
+        [`Aulite's signature on certificate ${h.certificate.serial} (ECDSA P-384 with SHA-384, base64)`, h.file.signature],
+      );
+    }
+
+    // The certificate can be copied; the deployment's private key cannot. The
+    // deployment signs what it states about this report, so that the report is
+    // tied to the key the certificate names.
+    const head = db.prepare("SELECT sequence, entry_hash FROM audit_entries ORDER BY sequence DESC LIMIT 1").get() as
+      | { sequence: number; entry_hash: string }
+      | undefined;
+    const datedPeriod = DATE_LIKE.test(range.from) && DATE_LIKE.test(range.to);
+
+    if (shown.size > 0 && attestation.signStatement && head && datedPeriod) {
+      const signed = attestation.signStatement({
+        type: STATEMENT_TYPE,
+        format: 1,
+        report: "art12-audit",
+        from: range.from,
+        to: range.to,
+        generatedAt: new Date().toISOString(),
+        chain: { valid: chain.valid, entries: chain.entriesChecked, headSequence: head.sequence, headHash: head.entry_hash },
+        periodEntries: holders.reduce((sum, h) => sum + h.entries, 0),
+        certificates: [...shown].sort(),
+      });
+      doc.moveDown(0.5);
+      paragraph(doc,
+        "This report carries a statement of the deployment, signed with the deployment key named in the " +
+        "certificate: only the deployment Aulite certified for this organisation can have produced it. It " +
+        "states the period, the number of entries and the head of the audit chain this report was " +
+        "generated from. Certificate, statement and both signatures are printed in the appendix.",
+      );
+      material.push(
+        ["Statement of the deployment (base64 of its UTF-8 text)", Buffer.from(signed.statement, "utf8").toString("base64")],
+        ["Deployment signature on the statement (ECDSA, base64)", signed.signature],
+      );
+    } else if (shown.size > 0) {
+      paragraph(doc,
+        "This report carries no statement signed by the deployment. The certificate above is genuine, " +
+        "but nothing in this document proves that the report comes from the deployment it was issued for.",
+      );
+    }
+    if (material.length > 0) {
+      doc.addPage();
+      sectionTitle(doc, "Appendix — Verification Data");
+      paragraph(doc,
+        "Everything needed to check section 10 without access to this deployment. Line breaks and spaces " +
+        "inside a block carry no meaning. The procedure is described in the Aulite documentation " +
+        "(Subscriber Certificate).",
+      );
+      for (const [label, base64] of material) {
+        paragraph(doc, `${label}:\n${inGroups(base64)}`);
+      }
     }
   } else {
     paragraph(doc, "No audit entries in this period.");

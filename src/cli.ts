@@ -398,15 +398,31 @@ ${publicKeyPem}`);
 async function runCertificate(): Promise<void> {
   const { existsSync, readFileSync, writeFileSync } = await import("node:fs");
   const { resolve } = await import("node:path");
-  const { readCertificate, issueCertificate, checkCertificate } = await import("./attestation/certificate.js");
+  const {
+    readCertificate, issueCertificate, checkCertificate, deploymentKeyOf, deploymentKeyFingerprint,
+  } = await import("./attestation/certificate.js");
+  const { loadSigningKey, loadOrCreateSigningKey, DEFAULT_KEY_PATH } = await import("./logging/anchor.js");
 
   const sub = process.argv[3] && !process.argv[3].startsWith("--") ? process.argv[3] : "show";
   const args = process.argv.slice(sub === process.argv[3] ? 4 : 3);
 
+  /** Settings from the config file, when there is a usable one. */
+  const fromConfig = async (): Promise<{ certificate?: string; keyPath?: string }> => {
+    try {
+      const { loadConfig } = await import("./config/config.js");
+      const config = loadConfig();
+      return { certificate: config.subscriber?.certificate, keyPath: config.anchor?.keyPath };
+    } catch {
+      return {};
+    }
+  };
+
   const describe = (info: ReturnType<typeof readCertificate>): string => {
     const label: Record<string, string> = {
-      verified: "VERIFIED — signed by Aulite, within its validity period",
-      expired: "EXPIRED — signed by Aulite, validity period over",
+      verified: "VERIFIED — signed by Aulite, issued for this deployment's key, within its validity period",
+      expired: "EXPIRED — signed by Aulite for this deployment's key; validity period over",
+      "not-yet-valid": "NOT ACCEPTED — the validity period has not started",
+      unbound: "NOT ACCEPTED — signed by Aulite, but not for this deployment's key",
       untrusted: "NOT ACCEPTED — not signed by a trusted Aulite key",
       invalid: "NOT ACCEPTED — not a readable certificate",
       none: "NONE — no certificate installed",
@@ -417,30 +433,53 @@ async function runCertificate(): Promise<void> {
           `  Subscriber:   ${c.subscriber}${c.subscriberId ? ` (${c.subscriberId})` : ""}`,
           `  Certificate:  ${c.serial}, plan ${c.plan}`,
           `  Valid:        ${c.issuedAt} to ${c.validUntil}`,
+          `  Issued for:   deployment key sha256:${deploymentKeyFingerprint(c.deploymentKey)}`,
           `  SHA-256:      ${info.digest}`,
         ]
       : [];
     lines.push(`  Status:       ${label[info.status]}`);
-    if (info.status === "invalid" && info.problem) lines.push(`                ${info.problem}`);
+    if ((info.status === "invalid" || info.status === "unbound") && info.problem) lines.push(`                ${info.problem}`);
     return lines.join("\n");
   };
 
+  if (sub === "request") {
+    // The subscriber's side of issuing: the public half of this deployment's signing key.
+    const keyPath = flagValue(args, "key") ?? process.env.AULITE_SIGNING_KEY_PATH ?? (await fromConfig()).keyPath ?? DEFAULT_KEY_PATH;
+    const existed = existsSync(keyPath);
+    // What this command prints is copied and sent on: no log lines in between.
+    const { setLogLevel } = await import("./utils/logger.js");
+    setLogLevel("warn");
+    const key = loadOrCreateSigningKey(keyPath);
+    const deploymentKey = deploymentKeyOf(key.publicKey);
+    console.log(`
+  Deployment signing key: ${resolve(keyPath)}${existed ? "" : " (created now)"}
+  Keep this file on the deployment and back it up. It is the private half; never send it to anyone.
+
+  Send this public key to Aulite to have a certificate issued for this deployment:
+
+  ${deploymentKey}
+
+  Fingerprint: sha256:${deploymentKeyFingerprint(deploymentKey)}
+`);
+    return;
+  }
+
   if (sub === "show") {
-    let path = args.find((a) => !a.startsWith("--")) ?? process.env.AULITE_CERTIFICATE;
-    if (!path) {
-      try {
-        const { loadConfig } = await import("./config/config.js");
-        path = loadConfig().subscriber?.certificate;
-      } catch {
-        // No usable config: there is simply no certificate to show.
-      }
-    }
-    const info = readCertificate(path);
-    console.log(`\n  Certificate file: ${path ? resolve(path) : "—"}\n${describe(info)}\n`);
+    const config = await fromConfig();
+    const path = args.find((a) => !a.startsWith("--")) ?? process.env.AULITE_CERTIFICATE ?? config.certificate;
+    const keyPath = flagValue(args, "key") ?? process.env.AULITE_SIGNING_KEY_PATH ?? config.keyPath ?? DEFAULT_KEY_PATH;
+    const key = loadSigningKey(keyPath);
+
+    const info = readCertificate(path, { deploymentKey: key ? deploymentKeyOf(key.publicKey) : null });
+    console.log(`
+  Certificate file: ${path ? resolve(path) : "—"}
+  Deployment key:   ${key ? `${resolve(keyPath)} (sha256:${deploymentKeyFingerprint(deploymentKeyOf(key.publicKey))})` : `none at ${resolve(keyPath)}`}
+${describe(info)}
+`);
     if (info.status === "none") {
       console.log("  Evidence is recorded without a subscriber certificate. Every feature works the same.\n");
     }
-    if (info.status === "invalid" || info.status === "untrusted") process.exit(1);
+    if (info.status !== "none" && info.status !== "verified" && info.status !== "expired") process.exit(1);
     return;
   }
 
@@ -449,14 +488,17 @@ async function runCertificate(): Promise<void> {
     const serial = flagValue(args, "serial");
     const plan = flagValue(args, "plan");
     const validUntil = flagValue(args, "valid-until");
+    const deploymentKey = flagValue(args, "deployment-key");
     const out = flagValue(args, "out");
     const keyPath = flagValue(args, "key") ?? process.env.AULITE_CONTENT_SIGNING_KEY;
-    if (!subscriber || !serial || !plan || !validUntil || !out || !keyPath) {
+    if (!subscriber || !serial || !plan || !validUntil || !deploymentKey || !out || !keyPath) {
       console.error(
         "\n  Usage: aulite certificate issue --subscriber <legal name> --serial <number> --plan <plan>\n" +
-          "                                  --valid-until <YYYY-MM-DD> --out <file> --key <private key file>\n" +
+          "                                  --valid-until <YYYY-MM-DD> --deployment-key <public key>\n" +
+          "                                  --out <file> --key <publisher private key file>\n" +
           "                                  [--id <registration or VAT number>] [--issued <YYYY-MM-DD>]\n\n" +
-          "  The key path can also come from AULITE_CONTENT_SIGNING_KEY.\n",
+          "  --deployment-key is what the subscriber's `aulite certificate request` prints.\n" +
+          "  The publisher key path can also come from AULITE_CONTENT_SIGNING_KEY.\n",
       );
       process.exit(1);
     }
@@ -480,6 +522,7 @@ async function runCertificate(): Promise<void> {
           plan,
           issuedAt: flagValue(args, "issued") ?? new Date().toISOString().slice(0, 10),
           validUntil,
+          deploymentKey,
         },
         readFileSync(keyPath, "utf-8"),
       );
@@ -488,11 +531,12 @@ async function runCertificate(): Promise<void> {
       process.exit(1);
     }
     writeFileSync(target, `${JSON.stringify(file, null, 2)}\n`, { flag: "wx" });
-    console.log(`\n  Certificate written to ${target}\n${describe(checkCertificate(file))}\n`);
+    // Judged as the deployment it was issued for will judge it.
+    console.log(`\n  Certificate written to ${target}\n${describe(checkCertificate(file, { deploymentKey }))}\n`);
     return;
   }
 
-  console.error(`\n  Unknown certificate command: ${sub}\n  Use: aulite certificate [show|issue]\n`);
+  console.error(`\n  Unknown certificate command: ${sub}\n  Use: aulite certificate [show|request|issue]\n`);
   process.exit(1);
 }
 

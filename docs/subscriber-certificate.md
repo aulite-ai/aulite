@@ -1,78 +1,111 @@
 # Subscriber Certificate
 
-A subscriber certificate names the organisation a deployment's evidence belongs to. Aulite issues it to subscribers of the signed content feed and signs it with the same publisher keys that sign content packs.
+A subscriber certificate ties an organisation to the signing key of one deployment. Aulite issues it to subscribers of the signed content feed and signs it with the same publisher keys that sign content packs.
 
 **It unlocks nothing.** Every feature of the engine works the same without one. The difference is in what the evidence says about itself:
 
 | | Without a certificate | With a certificate |
 |---|---|---|
 | Audit entries | no subscriber record | each entry records the certificate it was written under, as part of the entry hash |
-| Art. 12 audit report | "No subscriber certificate" | the organisation, the certificate, and a signature anyone can check |
+| Art. 12 audit report | "No subscriber certificate" | the organisation, and a statement signed by its deployment that anyone can check |
 
-## Installing a certificate
+## How the attestation works
 
-Aulite sends the certificate as one JSON file. Point the proxy at it:
+Three things make a chain:
+
+1. **The deployment key.** Each deployment has its own signing key (the one also used for transparency-log anchoring). The private half never leaves the deployment.
+2. **The certificate.** Aulite signs a statement: this organisation, this period, this deployment key.
+3. **The report statement.** When a report is generated, the deployment signs what it states about it: the period, the number of entries and the head of the audit chain.
+
+Someone reading a report checks Aulite's signature on the certificate, takes the deployment key from it, and checks the deployment's signature on the statement. A certificate copied to another deployment is useless there: that deployment does not hold the key the certificate names, the engine does not accept it, and nothing it produces can carry that signature.
+
+The certificate file is not a secret. The deployment key file is.
+
+## Getting a certificate
+
+On the deployment:
+
+```bash
+aulite certificate request
+```
+
+This prints the public half of the deployment key (creating the key if there is none yet). Send it to Aulite. Back up the key file: a certificate is issued for one key and cannot be moved to another.
+
+Aulite sends back one JSON file. Point the proxy at it:
 
 ```yaml
 # aulite.config.yml
 subscriber:
   certificate: ./aulite-certificate.json
+anchor:
+  keyPath: ./aulite-signing-key.pem   # the deployment key; this is the default path
 ```
 
-or
-
-```bash
-AULITE_CERTIFICATE=/config/aulite-certificate.json
-```
+or `AULITE_CERTIFICATE=/config/aulite-certificate.json` (and `AULITE_SIGNING_KEY_PATH` for the key).
 
 Check it:
 
 ```bash
-aulite certificate show ./aulite-certificate.json
+aulite certificate show
 ```
 
 ```
+  Certificate file: /config/aulite-certificate.json
+  Deployment key:   /config/aulite-signing-key.pem (sha256:65c2f84c…)
   Subscriber:   Example GmbH (HRB 000000)
   Certificate:  AUL-2027-0001, plan team
   Valid:        2027-01-10 to 2028-01-09
-  SHA-256:      193bdae0…
-  Status:       VERIFIED — signed by Aulite, within its validity period
+  Issued for:   deployment key sha256:65c2f84c…
+  SHA-256:      1d0e7a4b…
+  Status:       VERIFIED — signed by Aulite, issued for this deployment's key, within its validity period
 ```
 
-The file is not a secret. It carries no key and gives no access to anything; it is a signed statement of a name and a period.
+The command exits with status 1 when a certificate is configured and not accepted.
 
 ## Status
 
-| Status | Meaning | What is recorded |
+| Status | Meaning | Recorded on audit entries |
 |---|---|---|
-| `verified` | Signed by Aulite and within its validity period | The certificate, on every entry |
-| `expired` | Signed by Aulite; the validity period is over | The certificate, marked as expired, on every entry |
-| `untrusted` | Not signed by a key built into this version of Aulite | Nothing: the name in it is a claim, not an attestation |
-| `invalid` | The file cannot be read as a certificate | Nothing |
-| `none` | No certificate is configured | Nothing |
+| `verified` | Signed by Aulite, issued for this deployment's key, within its validity period | Yes |
+| `expired` | As above, but the validity period is over | Yes, marked as expired |
+| `not-yet-valid` | As above, but the validity period has not started | No |
+| `unbound` | Signed by Aulite, but for another deployment key, or this deployment has no key | No |
+| `untrusted` | Not signed by a key built into this version of Aulite | No |
+| `invalid` | The file cannot be read as a certificate | No |
+| `none` | No certificate is configured | No |
 
 The proxy starts and works in every one of these states. A certificate that is not accepted is reported at startup and by `aulite certificate show`.
 
 `GET /health` returns the status as `subscriberCertificate`. It does not return the organisation's name: the endpoint needs no API key.
 
-A certificate is read when the proxy starts and judged again at every audit entry, so one that expires while the proxy runs is recorded as expired from that day. Entries written before the expiry keep saying that they were written under a valid certificate.
+A certificate is read when the proxy starts and judged again at every audit entry, at that entry's own timestamp. One that expires while the proxy runs is recorded as expired from that moment; entries written before keep saying that they were written under a valid certificate.
 
-## What a report states, and how to check it
+## What the report checks
 
-Section "Evidence Holder" of the Art. 12 audit report lists, for the period of the report:
+Section "Evidence Holder" of the Art. 12 audit report names an organisation only if all of this holds when the report is generated:
 
-- which certificate the entries were recorded under, and how many entries;
-- whether the certificate stored with the audit log is signed by Aulite, checked again when the report is generated;
-- the certificate itself and its signature, in base64.
+- the audit chain verifies (every entry hash is recomputed; the result is printed in section 7);
+- the certificate stored with the audit log is the one the entries name, and Aulite signed it;
+- the certificate was issued for the key of the deployment generating the report;
+- entries recorded as written under a valid certificate are dated inside its validity period.
 
-The record on each entry is covered by the entry hash, so it cannot be changed afterwards without breaking the chain. The name is never taken from that record alone: if the certificate stored with the log is missing, is not signed by Aulite, or is a different certificate from the one the entries name, the report says "not verified".
+Otherwise the name is printed as "not verified", with the reason. Entries written before 0.6 cannot carry a subscriber record at all.
 
-To check a report without access to the deployment:
+## Checking a report without access to the deployment
 
-1. Decode the two base64 blocks. Line breaks and spaces in them carry no meaning.
-2. The certificate is the UTF-8 text of a JSON object. Its SHA-256 is the "Certificate SHA-256" printed above it.
-3. The signature is ECDSA P-384 with SHA-384, 96 bytes (`r || s`), over the bytes of `aulite-subscriber-certificate-v1`, a line feed, and the certificate text.
-4. Verify it with an Aulite publisher key (`src/rules/trusted-keys.ts`).
+The appendix of the report prints four base64 blocks. Line breaks and spaces in them carry no meaning.
+
+1. **Certificate.** Decode it: the UTF-8 text of a JSON object. Its SHA-256 is the "Certificate SHA-256" of section 10.
+2. **Aulite's signature on the certificate.** ECDSA P-384 with SHA-384, 96 bytes (`r || s`), over the bytes of `aulite-subscriber-certificate-v1`, a line feed, and the certificate text. Verify it with an Aulite publisher key (`src/rules/trusted-keys.ts`).
+3. **Statement of the deployment.** Decode it: a JSON object with the report type, the period, the time of generation, the audit chain (`valid`, number of entries, sequence and hash of the last entry), the number of entries in the period and the SHA-256 of each certificate.
+4. **Deployment signature on the statement.** ECDSA in DER form over the bytes of `aulite-report-statement-v1`, a line feed, and the statement text, with SHA-256 for a P-256 key and SHA-384 for a P-384 key. Verify it with the `deploymentKey` of the certificate (a public key in SPKI DER, base64).
+
+If both signatures verify and the statement lists the certificate, the report was generated by the deployment Aulite certified for that organisation, from an audit chain with that head. Anyone holding the audit log can recompute the head.
+
+What this does not prove:
+
+- **That the figures elsewhere in the PDF were not edited afterwards.** The signature covers the statement, not the document. The figures can be recomputed from the audit log the statement points at.
+- **That the audit log is a true record.** The deployment key belongs to the organisation: it signs what its own deployment recorded. The statement shows which organisation stands behind a report. That the chain was not rewritten afterwards is what anchoring to a public transparency log is for (section 8 of the report).
 
 ## Certificate fields
 
@@ -85,18 +118,19 @@ To check a report without access to the deployment:
   "subscriberId": "HRB 000000",
   "plan": "team",
   "issuedAt": "2027-01-10",
-  "validUntil": "2028-01-09"
+  "validUntil": "2028-01-09",
+  "deploymentKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE…"
 }
 ```
 
-`validUntil` is the last valid day. `subscriberId` is a company registration or VAT number and may be `null`.
+`issuedAt` and `validUntil` are the first and last valid day. `subscriberId` is a company registration or VAT number and may be `null`.
 
 The certificate file holds this object as text, and the signature over that exact text:
 
 ```json
 {
   "certificate": "{\"type\":\"aulite-subscriber-certificate\", … }",
-  "signature": "mSkOOpOK…"
+  "signature": "e2k4gm5R…"
 }
 ```
 
@@ -106,7 +140,8 @@ The certificate file holds this object as text, and the signature over that exac
 aulite certificate issue \
   --subscriber "Example GmbH" --id "HRB 000000" \
   --serial AUL-2027-0001 --plan team --valid-until 2028-01-09 \
+  --deployment-key "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE…" \
   --out ./aulite-certificate.json --key ~/.aulite/content-signing-key.pem
 ```
 
-The command needs a publisher private key. A certificate signed with any other key is `untrusted` to every Aulite installation.
+`--deployment-key` is what the subscriber's `aulite certificate request` printed. The command needs a publisher private key; a certificate signed with any other key is `untrusted` to every Aulite installation.

@@ -1,13 +1,19 @@
-import { createHash } from "node:crypto";
+import { createHash, createPublicKey, sign, verify, type KeyObject } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { isPublisherSignature, signAsPublisher } from "../rules/content-pack.js";
 import { TRUSTED_CONTENT_KEYS } from "../rules/trusted-keys.js";
 
 /**
- * A subscriber certificate names the organisation a deployment's evidence
- * belongs to. Aulite issues and signs it; the engine records it on every audit
- * entry and reports print it.
+ * A subscriber certificate ties an organisation to the signing key of one
+ * deployment. Aulite issues and signs it. The engine records it on every audit
+ * entry, and a report is signed with the deployment key: whoever reads the
+ * report can check that it comes from the deployment Aulite certified for
+ * that organisation.
+ *
+ * The certificate alone proves nothing about a deployment and is not a
+ * secret. It only counts together with the private key it names, which never
+ * leaves the deployment.
  *
  * It unlocks nothing. Every feature works the same without one: the reports
  * then say that the evidence carries no subscriber certificate.
@@ -37,16 +43,21 @@ export interface SubscriberCertificate {
   issuedAt: string;
   /** Last day of validity, YYYY-MM-DD. */
   validUntil: string;
+  /** Public key of the deployment this certificate is for: SPKI DER, base64. */
+  deploymentKey: string;
 }
 
 /**
- * verified  — signed by a trusted Aulite key and within its validity period
- * expired   — signed by a trusted Aulite key; the validity period is over
- * untrusted — well formed, but not signed by a trusted Aulite key
- * invalid   — the certificate file cannot be read as a certificate
- * none      — no certificate is installed
+ * verified      — signed by a trusted Aulite key, issued for this deployment's key, within its validity period
+ * expired       — as verified, but the validity period is over
+ * not-yet-valid — as verified, but the validity period has not started
+ * unbound       — signed by a trusted Aulite key, but issued for another deployment key (or there is none here)
+ * untrusted     — well formed, but not signed by a trusted Aulite key
+ * invalid       — the certificate file cannot be read as a certificate
+ * none          — no certificate is installed
  */
-export type CertificateStatus = "verified" | "expired" | "untrusted" | "invalid" | "none";
+export type CertificateStatus =
+  | "verified" | "expired" | "not-yet-valid" | "unbound" | "untrusted" | "invalid" | "none";
 
 /** The certificate file: the certificate as text, and the signature over that exact text. */
 export interface CertificateFile {
@@ -100,6 +111,27 @@ function today(now: Date): string {
   return now.toISOString().slice(0, 10);
 }
 
+/** A public key in the form certificates carry it: SPKI DER, base64. */
+export function deploymentKeyOf(key: KeyObject): string {
+  const publicKey = key.type === "private" ? createPublicKey(key) : key;
+  return (publicKey.export({ type: "spki", format: "der" }) as Buffer).toString("base64");
+}
+
+/** sha256 of the SPKI DER, hex: a short name for a deployment key. */
+export function deploymentKeyFingerprint(deploymentKey: string): string {
+  return createHash("sha256").update(Buffer.from(deploymentKey, "base64")).digest("hex");
+}
+
+function readDeploymentKey(deploymentKey: string): KeyObject | null {
+  try {
+    const key = createPublicKey({ key: Buffer.from(deploymentKey, "base64"), format: "der", type: "spki" });
+    // One spelling per key: the certificate must carry exactly what deploymentKeyOf() produces.
+    return key.asymmetricKeyType === "ec" && deploymentKeyOf(key) === deploymentKey ? key : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Read the fields of a certificate. Returns the certificate, or a sentence saying what is wrong. */
 export function parseCertificate(text: string): SubscriberCertificate | string {
   let raw: unknown;
@@ -122,6 +154,9 @@ export function parseCertificate(text: string): SubscriberCertificate | string {
   if (!isDate(c.issuedAt)) return "the issue date is not a valid date";
   if (!isDate(c.validUntil)) return "the end of validity is not a valid date";
   if (c.validUntil < c.issuedAt) return "the certificate ends before it starts";
+  if (typeof c.deploymentKey !== "string" || c.deploymentKey.length > 1024 || !readDeploymentKey(c.deploymentKey)) {
+    return "the certificate names no valid deployment key";
+  }
 
   return {
     type: CERTIFICATE_TYPE,
@@ -132,6 +167,7 @@ export function parseCertificate(text: string): SubscriberCertificate | string {
     plan: c.plan,
     issuedAt: c.issuedAt,
     validUntil: c.validUntil,
+    deploymentKey: c.deploymentKey,
   };
 }
 
@@ -142,6 +178,26 @@ function signedBytes(certificateText: string): Buffer {
 export interface CheckOptions {
   now?: Date;
   trustedKeys?: readonly string[];
+  /**
+   * Public key of the deployment doing the check ({@link deploymentKeyOf}).
+   * A certificate issued for any other key is "unbound"; so is every
+   * certificate when this is absent.
+   */
+  deploymentKey?: string | null;
+}
+
+/** Where `now` falls in the certificate's validity period. */
+function periodStatus(certificate: SubscriberCertificate, now: Date): "verified" | "expired" | "not-yet-valid" {
+  const day = today(now);
+  if (day > certificate.validUntil) return "expired";
+  if (day < certificate.issuedAt) return "not-yet-valid";
+  return "verified";
+}
+
+function periodProblem(certificate: SubscriberCertificate, status: "verified" | "expired" | "not-yet-valid"): string | null {
+  if (status === "expired") return `the certificate expired on ${certificate.validUntil}`;
+  if (status === "not-yet-valid") return `the certificate is not valid before ${certificate.issuedAt}`;
+  return null;
 }
 
 /** Check a certificate file's contents: fields, signature, validity period. Never throws. */
@@ -169,10 +225,18 @@ export function checkCertificate(file: unknown, options: CheckOptions = {}): Cer
   if (!signed) {
     return { ...info, status: "untrusted", problem: "the certificate is not signed by a trusted Aulite key" };
   }
-  if (today(now) > parsed.validUntil) {
-    return { ...info, status: "expired", problem: `the certificate expired on ${parsed.validUntil}` };
+  if (!options.deploymentKey || options.deploymentKey !== parsed.deploymentKey) {
+    return {
+      ...info,
+      status: "unbound",
+      problem: options.deploymentKey
+        ? "the certificate was issued for another deployment key"
+        : "this deployment has no signing key for the certificate to belong to",
+    };
   }
-  return { ...info, status: "verified", problem: null };
+
+  const status = periodStatus(parsed, now);
+  return { ...info, status, problem: periodProblem(parsed, status) };
 }
 
 /**
@@ -180,10 +244,10 @@ export function checkCertificate(file: unknown, options: CheckOptions = {}): Cer
  * can expire while the server keeps running; signature and fields do not change.
  */
 export function certificateAt(info: CertificateInfo, now: Date): CertificateInfo {
-  if (!info.certificate || (info.status !== "verified" && info.status !== "expired")) return info;
-  return today(now) > info.certificate.validUntil
-    ? { ...info, status: "expired", problem: `the certificate expired on ${info.certificate.validUntil}` }
-    : { ...info, status: "verified", problem: null };
+  const dated = info.status === "verified" || info.status === "expired" || info.status === "not-yet-valid";
+  if (!info.certificate || !dated) return info;
+  const status = periodStatus(info.certificate, now);
+  return { ...info, status, problem: periodProblem(info.certificate, status) };
 }
 
 /**
@@ -224,6 +288,7 @@ export function issueCertificate(fields: CertificateFields, privateKeyPem: strin
     plan: fields.plan,
     issuedAt: fields.issuedAt,
     validUntil: fields.validUntil,
+    deploymentKey: fields.deploymentKey,
   };
   const text = JSON.stringify(certificate);
 
@@ -268,4 +333,58 @@ export function parseSubscriberStamp(stamp: string | null | undefined): Subscrib
     // fall through
   }
   return null;
+}
+
+
+// --- Report statements --------------------------------------------------------
+
+/**
+ * Prefix of the bytes a deployment key signs for a report. The same key signs
+ * chain heads for the transparency log; neither signature can stand in for the
+ * other.
+ */
+const STATEMENT_CONTEXT = "aulite-report-statement-v1\n";
+
+export const STATEMENT_TYPE = "aulite-report-statement";
+
+/** What a deployment states about a report it generated. */
+export interface ReportStatement {
+  type: typeof STATEMENT_TYPE;
+  format: 1;
+  report: string;
+  from: string;
+  to: string;
+  generatedAt: string;
+  /** The audit chain as verified for this report. */
+  chain: { valid: boolean; entries: number; headSequence: number; headHash: string };
+  /** Audit entries in the period of the report. */
+  periodEntries: number;
+  /** sha256 of each certificate the period's entries were recorded under and that was verified for the report. */
+  certificates: string[];
+}
+
+/** SHA-2 hash matched to the curve of an EC key. */
+function hashFor(key: KeyObject): string {
+  const curve = key.asymmetricKeyDetails?.namedCurve;
+  if (curve === "secp521r1") return "sha512";
+  if (curve === "secp384r1") return "sha384";
+  return "sha256";
+}
+
+/** Sign a report statement with the deployment's private key. */
+export function signReportStatement(statement: ReportStatement, privateKey: KeyObject): { statement: string; signature: string } {
+  const text = JSON.stringify(statement);
+  const signature = sign(hashFor(privateKey), Buffer.from(STATEMENT_CONTEXT + text, "utf8"), privateKey);
+  return { statement: text, signature: signature.toString("base64") };
+}
+
+/** True if `signature` over the statement text was made by the deployment key. Never throws. */
+export function verifyReportStatement(statementText: string, signature: string, deploymentKey: string): boolean {
+  const key = readDeploymentKey(deploymentKey);
+  if (!key) return false;
+  try {
+    return verify(hashFor(key), Buffer.from(STATEMENT_CONTEXT + statementText, "utf8"), key, Buffer.from(signature, "base64"));
+  } catch {
+    return false;
+  }
 }

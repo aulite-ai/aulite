@@ -73,7 +73,11 @@ function computeEntryHash(e: HashedEntry): string | null {
     checksJson: e.checksJson,
   };
 
-  if (e.hashVersion === null) return hashAuditEntry(base);
+  if (e.hashVersion === null) {
+    // The older format does not cover the subscriber record, and entries in it
+    // were never written with one. A record on such an entry was added later.
+    return e.subscriber === null ? hashAuditEntry(base) : null;
+  }
 
   if (e.hashVersion === ENTRY_HASH_VERSION) {
     // The version is part of the input: clearing it on a stored entry changes
@@ -91,6 +95,67 @@ function computeEntryHash(e: HashedEntry): string | null {
   return null;
 }
 
+export interface ChainVerification {
+  valid: boolean;
+  brokenAt?: number;
+  entriesChecked: number;
+}
+
+/** Recompute every entry hash and check that each entry points at the one before it. */
+export function verifyChain(db: Database.Database): ChainVerification {
+  const iter = db
+    .prepare(
+      `SELECT id, sequence, timestamp, prev_hash, entry_hash,
+              request_body, response_body, provider, model,
+              risk_score, risk_level, action_taken, checks_json, content_pack,
+              hash_version, domains, client_id, metadata, subscriber
+       FROM audit_entries ORDER BY sequence ASC`,
+    )
+    .iterate() as Iterable<Record<string, unknown>>;
+
+  let expectedPrevHash = "0";
+  let count = 0;
+
+  for (const row of iter) {
+    count++;
+
+    if (row.prev_hash !== expectedPrevHash) {
+      return { valid: false, brokenAt: row.sequence as number, entriesChecked: count };
+    }
+
+    // An entry in a hash format this version does not know cannot be verified,
+    // and is reported as broken rather than assumed good.
+    const computed = computeEntryHash({
+      id: row.id,
+      sequence: row.sequence,
+      timestamp: row.timestamp,
+      prevHash: row.prev_hash,
+      requestBody: row.request_body,
+      responseBody: row.response_body,
+      provider: row.provider,
+      model: row.model,
+      riskScore: row.risk_score,
+      riskLevel: row.risk_level,
+      actionTaken: row.action_taken,
+      checksJson: row.checks_json,
+      contentPack: row.content_pack,
+      hashVersion: row.hash_version,
+      domains: row.domains,
+      clientId: row.client_id,
+      metadata: row.metadata,
+      subscriber: row.subscriber,
+    });
+
+    if (computed === null || computed !== row.entry_hash) {
+      return { valid: false, brokenAt: row.sequence as number, entriesChecked: count };
+    }
+
+    expectedPrevHash = row.entry_hash as string;
+  }
+
+  return { valid: true, entriesChecked: count };
+}
+
 interface ParsedCheck {
   check: string;
   riskScore: number;
@@ -106,7 +171,7 @@ export class AuditLog {
   private lastHash: string;
   private lastSequence: number;
   private contentPack: string | null = null;
-  private subscriber: string | null | (() => string | null) = null;
+  private subscriber: string | null | ((at: Date) => string | null) = null;
   private insertCertificateStmt: Database.Statement;
 
   constructor(db: Database.Database) {
@@ -151,10 +216,11 @@ export class AuditLog {
 
   /**
    * Record this subscriber stamp on every entry appended from now on. A function
-   * is asked at each append, so that a certificate which expires while the
-   * server runs is recorded as expired from that day.
+   * is asked at each append with the entry's own timestamp, so that a
+   * certificate which expires while the server runs is recorded as expired
+   * from that moment.
    */
-  setSubscriber(stamp: string | null | (() => string | null)): void {
+  setSubscriber(stamp: string | null | ((at: Date) => string | null)): void {
     this.subscriber = stamp;
   }
 
@@ -175,14 +241,15 @@ export class AuditLog {
   append(entry: AuditEntry): string {
     const id = uuidv4();
     const sequence = this.lastSequence + 1;
-    const timestamp = new Date().toISOString();
+    const now = new Date();
+    const timestamp = now.toISOString();
     const prevHash = this.lastHash;
     const domainsJson = JSON.stringify(entry.domains ?? []);
     const contentPack = entry.contentPack ?? this.contentPack;
     const subscriber =
       entry.subscriber !== undefined
         ? entry.subscriber
-        : typeof this.subscriber === "function" ? this.subscriber() : this.subscriber;
+        : typeof this.subscriber === "function" ? this.subscriber(now) : this.subscriber;
 
     // The row exactly as it will be stored: what is hashed is what is written.
     const row = {
@@ -241,58 +308,8 @@ export class AuditLog {
     return id;
   }
 
-  verify(): { valid: boolean; brokenAt?: number; entriesChecked: number } {
-    const iter = this.db
-      .prepare(
-        `SELECT id, sequence, timestamp, prev_hash, entry_hash,
-                request_body, response_body, provider, model,
-                risk_score, risk_level, action_taken, checks_json, content_pack,
-                hash_version, domains, client_id, metadata, subscriber
-         FROM audit_entries ORDER BY sequence ASC`,
-      )
-      .iterate() as Iterable<Record<string, unknown>>;
-
-    let expectedPrevHash = "0";
-    let count = 0;
-
-    for (const row of iter) {
-      count++;
-
-      if (row.prev_hash !== expectedPrevHash) {
-        return { valid: false, brokenAt: row.sequence as number, entriesChecked: count };
-      }
-
-      // An entry in a hash format this version does not know cannot be verified,
-      // and is reported as broken rather than assumed good.
-      const computed = computeEntryHash({
-        id: row.id,
-        sequence: row.sequence,
-        timestamp: row.timestamp,
-        prevHash: row.prev_hash,
-        requestBody: row.request_body,
-        responseBody: row.response_body,
-        provider: row.provider,
-        model: row.model,
-        riskScore: row.risk_score,
-        riskLevel: row.risk_level,
-        actionTaken: row.action_taken,
-        checksJson: row.checks_json,
-        contentPack: row.content_pack,
-        hashVersion: row.hash_version,
-        domains: row.domains,
-        clientId: row.client_id,
-        metadata: row.metadata,
-        subscriber: row.subscriber,
-      });
-
-      if (computed === null || computed !== row.entry_hash) {
-        return { valid: false, brokenAt: row.sequence as number, entriesChecked: count };
-      }
-
-      expectedPrevHash = row.entry_hash as string;
-    }
-
-    return { valid: true, entriesChecked: count };
+  verify(): ChainVerification {
+    return verifyChain(this.db);
   }
 
   getStats(): { total: number; lastSequence: number } {
