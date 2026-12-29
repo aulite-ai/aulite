@@ -4,6 +4,12 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 
 ## Unreleased
 
+## 0.5.1 "Annals" — 2026-12-29
+
+### Security
+- **Blocking could be switched off through the LLM judge.** If the judge model returned a score that was not a number, the overall score became `NaN` and the request passed, even when a keyword or PII check had scored it for blocking. The judged text can steer the model into such a reply. The judge's reply is now validated, and a check with a non-finite score is dropped instead of cancelling the others. Affects every earlier version with the LLM judge enabled in enforcing mode.
+- Rule files are validated when loaded: a rule without a pattern or with a non-numeric score stops startup instead of matching everything or poisoning the score.
+
 ## 0.5.0 "Annals" — 2026-12-29
 
 ### Changed

@@ -21,7 +21,7 @@ export async function runPipeline(
   const keywordResults = checkKeywords(fullText, rules);
   allChecks.push(...piiResults, ...keywordResults);
 
-  const level1MaxScore = Math.max(0, ...allChecks.map((c) => c.riskScore));
+  const level1MaxScore = Math.max(0, ...allChecks.map((c) => c.riskScore).filter(Number.isFinite));
   const shouldJudge = shouldTriggerLlmJudge(level1MaxScore, config);
 
   if (shouldJudge) {
@@ -43,7 +43,16 @@ export async function runPipeline(
     }
   }
 
-  const overallScore = allChecks.length > 0 ? Math.max(...allChecks.map((c) => c.riskScore)) : 0;
+  // Math.max returns NaN if any operand is NaN, and NaN fails every threshold
+  // comparison. A check with a non-finite score is dropped so that it can never
+  // cancel what the other checks found.
+  const checks = allChecks.filter((c) => {
+    if (Number.isFinite(c.riskScore)) return true;
+    logger.warn("Dropping check with a non-finite risk score", { check: c.check });
+    return false;
+  });
+
+  const overallScore = checks.length > 0 ? Math.max(...checks.map((c) => c.riskScore)) : 0;
 
   let action: "pass" | "warn" | "block" = "pass";
   if (overallScore >= config.analysis.thresholds.block && config.analysis.mode === "enforcing") {
@@ -55,7 +64,7 @@ export async function runPipeline(
   return {
     overallScore,
     overallLevel: scoreToLevel(overallScore),
-    checks: allChecks,
+    checks,
     action,
     timestamp: new Date().toISOString(),
   };
