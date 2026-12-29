@@ -156,7 +156,7 @@ export function generateAuditReport(
   // the chain is compared with every anchor of it. Evidence counts as intact
   // only if both hold: a chain rewritten from end to end still recomputes.
   const chain = verifyChain(db);
-  const anchorCheck = verifyAnchorsAgainstChain(db);
+  const anchorCheck = verifyAnchorsAgainstChain(db, { deploymentKey: attestation.deploymentKey });
   const intact = chain.valid && anchorCheck.valid;
   keyValue(
     doc,
@@ -201,14 +201,27 @@ export function generateAuditReport(
     );
   }
 
-  if (anchorCheck.anchorsChecked > 0) {
+  if (anchorCheck.anchorsChecked + anchorCheck.checkpointsChecked > 0) {
+    const unpublished = anchorCheck.checkpointsChecked > 0
+      ? ` and ${anchorCheck.checkpointsChecked} unpublished checkpoint(s)`
+      : "";
     keyValue(
       doc,
       "Anchors against the chain",
       anchorCheck.valid
-        ? `CONSISTENT — ${anchorCheck.anchorsChecked} checked`
-        : `FAILED — ${anchorCheck.problems.length} problem(s) in ${anchorCheck.anchorsChecked} anchors`,
+        ? `CONSISTENT — ${anchorCheck.anchorsChecked} anchor(s)${unpublished} checked`
+        : `FAILED — ${anchorCheck.problems.length} problem(s)`,
     );
+    if (anchorCheck.valid && attestation.deploymentKey) {
+      // An anchor row vouches for itself with the key stored beside it. Only
+      // those made with this deployment's key are the deployment's own word.
+      const others = anchorCheck.otherKeys > 0 ? `; ${anchorCheck.otherKeys} made with another key, not counted` : "";
+      keyValue(
+        doc,
+        "Made with this deployment's key",
+        `${anchorCheck.byDeploymentKey} published, ${anchorCheck.byDeploymentKeyProven} proven in the log${others}`,
+      );
+    }
   }
   if (!anchorCheck.valid) {
     paragraph(doc,
@@ -272,7 +285,9 @@ export function generateAuditReport(
         : h.stamp ? `${h.stamp.subscriber} (not verified)` : "No subscriber certificate",
       h.stamp?.serial ?? "—",
       h.stamp ? (h.stamp.status === "verified" ? "Valid" : "Expired") : "—",
-      attested.includes(h) ? "Verified" : h.stamp ? "Not verified" : "—",
+      attested.includes(h)
+        ? (h.stamp?.status === "expired" ? "Verified, expired" : "Verified")
+        : h.stamp ? "Not verified" : "—",
       String(h.entries),
     ]);
     table(doc, ["Subscriber", "Certificate", "When recorded", "Checked for this report", "Entries"], holderRows, [160, 95, 75, 115, 50]);
@@ -320,6 +335,17 @@ export function generateAuditReport(
       | undefined;
     const datedPeriod = DATE_LIKE.test(range.from) && DATE_LIKE.test(range.to);
 
+    // Per certificate: entries recorded while it was valid, and after it had expired.
+    const certified = new Map<string, { digest: string; entriesWhileValid: number; entriesAfterExpiry: number }>();
+    for (const h of attested) {
+      if (!h.stamp) continue;
+      const count = certified.get(h.stamp.digest) ?? { digest: h.stamp.digest, entriesWhileValid: 0, entriesAfterExpiry: 0 };
+      if (h.stamp.status === "verified") count.entriesWhileValid += h.entries;
+      else count.entriesAfterExpiry += h.entries;
+      certified.set(h.stamp.digest, count);
+    }
+    const anchored = anchorCheck.byDeploymentKey > 0;
+
     if (shown.size > 0 && attestation.signStatement && head && datedPeriod) {
       const signed = attestation.signStatement({
         type: STATEMENT_TYPE,
@@ -329,10 +355,15 @@ export function generateAuditReport(
         to: range.to,
         generatedAt: new Date().toISOString(),
         chain: { valid: chain.valid, entries: chain.entriesChecked, headSequence: head.sequence, headHash: head.entry_hash },
-        anchors: { valid: anchorCheck.valid, checked: anchorCheck.anchorsChecked, inclusionVerified: anchorCheck.inclusionValid },
+        anchors: {
+          status: anchored ? "consistent" : "none",
+          published: anchorCheck.byDeploymentKey,
+          inclusionVerified: anchorCheck.byDeploymentKeyProven,
+          otherKeys: anchorCheck.otherKeys,
+        },
         periodEntries: holders.reduce((sum, h) => sum + h.entries, 0),
         figures: overview,
-        certificates: [...shown].sort(),
+        certificates: [...certified.values()].sort((a, b) => a.digest.localeCompare(b.digest)),
       });
       doc.moveDown(0.5);
       paragraph(doc,
@@ -347,6 +378,13 @@ export function generateAuditReport(
         "not repeated in the statement is not signed; it can be recomputed from the audit log the " +
         "statement points at.",
       );
+      if (!anchored) {
+        paragraph(doc,
+          "No anchor made with this deployment's key fixes this chain in a transparency log, and the " +
+          "statement says so. Without one, whoever can write to the audit database can rewrite the " +
+          "chain and leave no trace.",
+        );
+      }
       material.push(
         ["Statement of the deployment (base64 of its UTF-8 text)", Buffer.from(signed.statement, "utf8").toString("base64")],
         ["Deployment signature on the statement (ECDSA, base64)", signed.signature],

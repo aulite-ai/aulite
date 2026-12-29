@@ -375,16 +375,24 @@ export interface ReportStatement {
   chain: { valid: boolean; entries: number; headSequence: number; headHash: string };
   /**
    * The anchors of the chain, compared with the chain for this report.
-   * `inclusionVerified` counts those whose inclusion in the transparency log
-   * was proven offline; the others are vouched for by the deployment only.
+   * "none": no anchor made with this deployment's key was published to a
+   * transparency log, so nothing outside the deployment fixes the chain.
+   * `published` counts anchors signed with the deployment key that match the
+   * chain; `inclusionVerified`, those of them whose inclusion in the log was
+   * proven offline; `otherKeys`, anchors signed with any other key, which
+   * match the chain and are not vouched for.
    */
-  anchors: { valid: boolean; checked: number; inclusionVerified: number };
+  anchors: { status: "none" | "consistent"; published: number; inclusionVerified: number; otherKeys: number };
   /** Audit entries in the period of the report. */
   periodEntries: number;
   /** The figures of the period as the report prints them in sections 1 and 2. */
   figures: ReportFigures;
-  /** sha256 of each certificate the period's entries were recorded under and that was verified for the report. */
-  certificates: string[];
+  /**
+   * Each certificate the period's entries were recorded under and that was
+   * verified for the report: its sha256, and how many entries were recorded
+   * while it was valid and after it had expired.
+   */
+  certificates: Array<{ digest: string; entriesWhileValid: number; entriesAfterExpiry: number }>;
 }
 
 /** SHA-2 hash matched to the curve of an EC key. */

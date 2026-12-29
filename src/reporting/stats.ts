@@ -302,11 +302,16 @@ export function getSubscriberUsage(db: Database.Database, range: DateRange, opti
         : "the stored certificate is not the one these entries name";
       return { stamp, certificate: null, file: null, problem, ...usage };
     }
-    // Entries recorded as written under a valid certificate must be dated inside its period.
+    // What an entry says about the certificate must agree with its own date:
+    // "valid" inside the period, "expired" only after its end.
     const firstDay = row.firstSeen.slice(0, 10);
     const lastDay = row.lastSeen.slice(0, 10);
-    if (stamp.status === "verified" && (firstDay < checked.certificate.issuedAt || lastDay > checked.certificate.validUntil)) {
+    const { issuedAt, validUntil } = checked.certificate;
+    if (stamp.status === "verified" && (firstDay < issuedAt || lastDay > validUntil)) {
       return { stamp, certificate: null, file: null, problem: "entries are dated outside the certificate's validity period", ...usage };
+    }
+    if (stamp.status === "expired" && firstDay <= validUntil) {
+      return { stamp, certificate: null, file: null, problem: "entries recorded as written after the certificate expired are dated before its end", ...usage };
     }
     return { stamp, certificate: checked.certificate, file: stored, problem: null, ...usage };
   });

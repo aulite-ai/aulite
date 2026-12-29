@@ -260,7 +260,13 @@ describe("Report statement", () => {
     type: STATEMENT_TYPE, format: 1, report: "art12-audit", from: "2027-01-01", to: "2027-06-30",
     generatedAt: "2027-07-01T08:00:00.000Z",
     chain: { valid: true, entries: 1200, headSequence: 1200, headHash: "a".repeat(64) },
-    periodEntries: 800, certificates: ["b".repeat(64)],
+    anchors: { status: "consistent", published: 12, inclusionVerified: 12, otherKeys: 0 },
+    periodEntries: 800,
+    figures: {
+      totalRequests: 800, flaggedRequests: 40, blockedRequests: 3, passedRequests: 760, errorRequests: 0,
+      avgRiskScore: 0.4, maxRiskScore: 9, riskDistribution: { none: 760, high: 40 },
+    },
+    certificates: [{ digest: "b".repeat(64), entriesWhileValid: 800, entriesAfterExpiry: 0 }],
   };
 
   it("is signed by the deployment key and by no other", () => {
@@ -457,6 +463,17 @@ describe("Subscriber certificate in the audit log", () => {
     });
   });
 
+  it("does not attest entries recorded as written after expiry that are dated before it", () => {
+    // The engine never writes this: "expired" on an entry dated inside the period.
+    auditLog.rememberCertificate(info.digest as string, info.file as CertificateFile);
+    auditLog.setSubscriber(JSON.stringify({ ...JSON.parse(stamp), status: "expired" }));
+    auditLog.append(entry);
+
+    const usage = getSubscriberUsage(db, range, today);
+    expect(usage[0].certificate).toBeNull();
+    expect(usage[0].problem).toContain("dated before its end");
+  });
+
   it("does not attest entries dated outside the certificate's period", () => {
     // A genuine certificate for 2027, recorded as valid on entries written today.
     const narrow = checkCertificate(issued(), options);
@@ -503,9 +520,10 @@ describe("Subscriber certificate in the audit log", () => {
     expect(statements[0]).toMatchObject({
       type: STATEMENT_TYPE, format: 1, report: "art12-audit", from: range.from, to: range.to,
       chain: { valid: true, entries: 3, headSequence: head.sequence, headHash: head.hash },
-      anchors: { valid: true, checked: 0, inclusionVerified: 0 },
+      // Nothing outside the deployment fixes this chain, and the statement says so.
+      anchors: { status: "none", published: 0, inclusionVerified: 0, otherKeys: 0 },
       periodEntries: 3,
-      certificates: [info.digest],
+      certificates: [{ digest: info.digest, entriesWhileValid: 2, entriesAfterExpiry: 0 }],
     });
   });
 
@@ -546,7 +564,35 @@ describe("Subscriber certificate in the audit log", () => {
     const { statements, signStatement } = signer();
     await render(generateAuditReport(db, range, { ...today, signStatement }));
     expect(statements).toHaveLength(1);
-    expect(statements[0].anchors).toEqual({ valid: true, checked: 1, inclusionVerified: 0 });
+    expect(statements[0].anchors).toEqual({ status: "consistent", published: 1, inclusionVerified: 0, otherKeys: 0 });
+  });
+
+  it("does not present an anchor made with another key as the deployment's own", async () => {
+    auditLog.rememberCertificate(info.digest as string, info.file as CertificateFile);
+    auditLog.setSubscriber(stamp);
+    auditLog.append(entry);
+    const foreignKey: SigningKey = {
+      privateKey: elsewhere.privateKey,
+      publicKey: elsewhere.publicKey,
+      publicKeyPem: elsewhere.publicKey.export({ type: "spki", format: "pem" }) as string,
+    };
+    await new Anchorer(db, auditLog, foreignKey, { fetchImpl: logAccepts }).anchorNow();
+
+    const { statements, signStatement } = signer();
+    await render(generateAuditReport(db, range, { ...today, signStatement }));
+    expect(statements[0].anchors).toEqual({ status: "none", published: 0, inclusionVerified: 0, otherKeys: 1 });
+  });
+
+  it("states how many entries were recorded after the certificate had expired", async () => {
+    const lapsed = checkCertificate(issued({ issuedAt: "2020-01-01", validUntil: "2020-12-31" }), today);
+    expect(lapsed.status).toBe("expired");
+    auditLog.rememberCertificate(lapsed.digest as string, lapsed.file as CertificateFile);
+    auditLog.setSubscriber(subscriberStamp(lapsed));
+    auditLog.append(entry);
+
+    const { statements, signStatement } = signer();
+    await render(generateAuditReport(db, range, { ...today, signStatement }));
+    expect(statements[0].certificates).toEqual([{ digest: lapsed.digest, entriesWhileValid: 0, entriesAfterExpiry: 1 }]);
   });
 
   it.each([

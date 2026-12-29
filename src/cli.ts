@@ -243,7 +243,8 @@ async function runVerify(): Promise<void> {
 
   console.log(`\n  Aulite audit verification\n  ${"─".repeat(52)}`);
   console.log(`  Hash chain:  ${chain.valid ? "VALID" : `BROKEN at sequence ${chain.brokenAt}`} (${chain.entriesChecked} entries)`);
-  console.log(`  Anchors:     ${anchors.valid ? "VALID" : "FAILED"} (${anchors.anchorsChecked} checked)`);
+  const unpublished = anchors.checkpointsChecked > 0 ? `, ${anchors.checkpointsChecked} unpublished checkpoints` : "";
+  console.log(`  Anchors:     ${anchors.valid ? "VALID" : "FAILED"} (${anchors.anchorsChecked} checked${unpublished})`);
   if (anchors.inclusionChecked > 0) {
     const incOk = anchors.inclusionValid === anchors.inclusionChecked;
     console.log(`  Inclusion:   ${incOk ? "VALID" : "FAILED"} (${anchors.inclusionValid}/${anchors.inclusionChecked} Rekor proofs verified offline)`);
