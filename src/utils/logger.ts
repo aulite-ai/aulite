@@ -124,7 +124,6 @@ export function printBanner(opts: {
   mode: string;
   domains: string[];
   rulesLoaded: number;
-  plan: string;
   auth: boolean;
   rateLimit?: number;
   dashboard: boolean;
@@ -136,7 +135,7 @@ export function printBanner(opts: {
 
   const lines = [
     "",
-    `  ${c.bold}${c.green}AULITE${c.reset} ${c.dim}v${opts.version}${c.reset} ${opts.plan === "pro" ? `${c.green}PRO${c.reset}` : `${c.dim}FREE${c.reset}`}`,
+    `  ${c.bold}${c.green}AULITE${c.reset} ${c.dim}v${opts.version}${c.reset}`,
     "",
     `  ${ICONS.arrow}  ${c.bold}Local:${c.reset}    ${c.cyan}http://localhost:${c.bold}${opts.port}${c.reset}`,
     `  ${ICONS.arrow}  ${c.bold}Provider:${c.reset} ${opts.provider}`,

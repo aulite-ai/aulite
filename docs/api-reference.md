@@ -52,14 +52,12 @@ Returns system status.
 {
   "status": "ok",
   "version": "0.3.0",
-  "plan": "pro",
   "mode": "advisory",
   "domains": ["hr", "finance"],
   "rulesLoaded": 65,
   "auditEntries": 1247,
   "auth": true,
-  "rateLimit": 60,
-  "dashboardPages": ["overview", "requests", "compliance", "reports", "settings"]
+  "rateLimit": 60
 }
 ```
 

@@ -5,7 +5,6 @@ import { checkPii } from "./checks/pii.js";
 import { checkKeywords } from "./checks/keywords.js";
 import { checkLlmJudge } from "./checks/llm-judge.js";
 import { loadRulePacks } from "../rules/loader.js";
-import { getEntitlements } from "../license.js";
 import { logger } from "../utils/logger.js";
 
 export async function runPipeline(
@@ -64,7 +63,6 @@ export async function runPipeline(
 
 function shouldTriggerLlmJudge(level1MaxScore: number, config: AuliteConfig): boolean {
   if (!config.analysis.llmJudge.enabled) return false;
-  if (!getEntitlements().llmJudge) return false;
 
   if (level1MaxScore > 0) return true;
 

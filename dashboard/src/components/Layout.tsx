@@ -1,22 +1,20 @@
 import { useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
-import { LayoutDashboard, List, Shield, FileText, Settings, Menu, X, Lock } from "lucide-react";
-import { PlanCtx, usePlanLoader } from "@/hooks/usePlan";
+import { LayoutDashboard, List, Shield, FileText, Settings, Menu, X } from "lucide-react";
 
 const NAV = [
-  { to: "/", slug: "overview", icon: LayoutDashboard, label: "Overview" },
-  { to: "/requests", slug: "requests", icon: List, label: "Requests" },
-  { to: "/compliance", slug: "compliance", icon: Shield, label: "Compliance" },
-  { to: "/reports", slug: "reports", icon: FileText, label: "Reports" },
-  { to: "/settings", slug: "settings", icon: Settings, label: "Settings" },
+  { to: "/", icon: LayoutDashboard, label: "Overview" },
+  { to: "/requests", icon: List, label: "Requests" },
+  { to: "/compliance", icon: Shield, label: "Compliance" },
+  { to: "/reports", icon: FileText, label: "Reports" },
+  { to: "/settings", icon: Settings, label: "Settings" },
 ];
 
 export function Layout() {
   const [mobileOpen, setMobileOpen] = useState(false);
-  const planCtx = usePlanLoader();
 
   return (
-    <PlanCtx.Provider value={planCtx}>
+    <>
       <div className="flex h-screen">
         <div className="fixed top-0 left-0 right-0 z-30 flex items-center justify-between bg-gray-900 px-4 py-3 lg:hidden">
           <img src="/sidebar-aulite.svg" alt="Aulite" className="h-5" />
@@ -39,45 +37,25 @@ export function Layout() {
         >
           <div className="px-4 py-5 flex items-center gap-2">
             <img src="/sidebar-aulite.svg" alt="Aulite" className="h-6" />
-            {!planCtx.loading && (
-              <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded ${
-                planCtx.plan === "pro"
-                  ? "bg-blue-500/20 text-blue-400"
-                  : "bg-gray-700 text-gray-400"
-              }`}>
-                {planCtx.plan.toUpperCase()}
-              </span>
-            )}
           </div>
 
           <div className="flex-1 px-3 py-2 space-y-0.5">
-            {NAV.map(({ to, slug, icon: Icon, label }) => {
-              const locked = !planCtx.loading && !planCtx.pages.includes(slug);
-              return (
-                <NavLink
-                  key={to}
-                  to={locked ? "#" : to}
-                  end={to === "/"}
-                  onClick={(e) => {
-                    if (locked) e.preventDefault();
-                    else setMobileOpen(false);
-                  }}
-                  className={({ isActive }) =>
-                    `flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors ${
-                      locked
-                        ? "text-gray-600 cursor-not-allowed"
-                        : isActive
-                          ? "bg-gray-800 text-white"
-                          : "hover:bg-gray-800/50 hover:text-white"
-                    }`
-                  }
-                >
-                  <Icon size={18} />
-                  <span className="flex-1">{label}</span>
-                  {locked && <Lock size={12} className="text-gray-600" />}
-                </NavLink>
-              );
-            })}
+            {NAV.map(({ to, icon: Icon, label }) => (
+              <NavLink
+                key={to}
+                to={to}
+                end={to === "/"}
+                onClick={() => setMobileOpen(false)}
+                className={({ isActive }) =>
+                  `flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors ${
+                    isActive ? "bg-gray-800 text-white" : "hover:bg-gray-800/50 hover:text-white"
+                  }`
+                }
+              >
+                <Icon size={18} />
+                <span className="flex-1">{label}</span>
+              </NavLink>
+            ))}
           </div>
 
           <div className="px-5 py-4 border-t border-gray-800 text-xs text-gray-600">
@@ -89,6 +67,6 @@ export function Layout() {
           <Outlet />
         </main>
       </div>
-    </PlanCtx.Provider>
+    </>
   );
 }

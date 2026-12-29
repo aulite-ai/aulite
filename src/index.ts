@@ -8,7 +8,6 @@ import { initDatabase } from "./logging/schema.js";
 import { AuditLog } from "./logging/audit-log.js";
 import { createServer } from "./proxy/server.js";
 import { loadRulePacks } from "./rules/loader.js";
-import { resolveEntitlements } from "./license.js";
 import { Anchorer, loadOrCreateSigningKey } from "./logging/anchor.js";
 import { printBanner, logger } from "./utils/logger.js";
 
@@ -23,7 +22,6 @@ function readVersion(): string {
 
 function main(): void {
   const config = loadConfig();
-  const entitlements = resolveEntitlements(config.license);
   const version = readVersion();
   const db = initDatabase(config.logging.database);
   const auditLog = new AuditLog(db);
@@ -56,7 +54,6 @@ function main(): void {
       mode: config.analysis.mode,
       domains: config.analysis.domains,
       rulesLoaded: rules.length,
-      plan: entitlements.plan,
       auth: !!config.auth?.apiKeys?.length,
       rateLimit: config.rateLimit?.requestsPerMinute,
       dashboard: hasDashboard,
