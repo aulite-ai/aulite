@@ -4,6 +4,11 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 
 ## Unreleased
 
+The bundled rules are now `aulite-community` `2026.12.5`.
+
+### Fixed
+- The rule for child sexual abuse material missed an age written with several spaces or over the end of a line, such as "12  year  old".
+
 ## 0.7.2 "Charter" — 2026-12-29
 
 The bundled rules are now `aulite-community` `2026.12.4`. The engine itself has not changed.
