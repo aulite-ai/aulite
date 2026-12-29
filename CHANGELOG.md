@@ -4,6 +4,26 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 
 ## Unreleased
 
+### Added
+- **You decide how much text the audit log keeps.** `logging.content` (or `AULITE_LOG_CONTENT`): `full`, as before; `redacted`, which replaces recognised personal data and takes out files; or `none`, which records the facts of a request and no text at all. See [Text and Personal Data in the Audit Log](docs/data-protection.md), also for what redaction does not find.
+- **Text can be erased without breaking the hash chain**: once it is older than `logging.contentRetentionDays` (or `AULITE_CONTENT_RETENTION_DAYS`), or with `aulite erase --entry <id>` and `aulite erase --before <date>`. The entry stays, with its scores, detections and action. Entries now carry their text under a salted digest instead of under the entry hash itself (`hash_version` 3). Entries written by earlier versions keep verifying, but their text cannot be erased.
+- `aulite verify`, `GET /verify` (`contentErased`) and the audit report say how many entries had their text erased, and the report how many hold text. `GET /health` returns `logContent` and `contentRetentionDays`; the dashboard shows both. `aulite init` asks for the mode.
+
+### Security
+- **A long run of characters without a space could stall the proxy.** The search for email addresses took time proportional to the square of the length of the run: about a second for 40 KB, and minutes for a request of 1 MB, during which nothing else was served. Affects every earlier version. All personal-data patterns now take time proportional to the length of the text.
+- When a provider refused a streaming request, its error message went to the server log. It can quote the request. Only the status and the type of the error are logged now.
+
+### Changed
+- **Personal data is recognised in many more European formats, and with fewer false alarms.** Among those missed before: IBANs of Belgium and Norway, French and other telephone numbers grouped in twos, numbers after "Telefon", "Tel." or "phone number:", card numbers after "card number:", dates of birth in ISO form, in words or after "geboren am", German, French, Italian and Spanish street addresses. "5 years on the road" is no longer an address, nor "passport control" a passport number. **Requests that passed before can now be flagged, and blocked in enforcing mode.**
+- `passport number: AB1234567` was detected, but the word "number" was quoted as the match instead of the number.
+- The details of a check no longer quote the matched text; it is in `flaggedContent`, and the explanation of the LLM judge in `reasoning`. The reply to a blocked request and `/api/stats` still show both, where the text is kept. References named by the judge are cut to the provision itself.
+- `logging.retentionDays` has no effect, as before, and startup now says so. Use `contentRetentionDays`.
+- An audit log written by this version is reported as broken by 0.6 and older, at the first new entry.
+
+### Fixed
+- **Detections were counted twice.** What the patterns found in a request was recorded before and again after the answer, so the numbers of detections in the dashboard, the reports and `/api/stats` were up to twice too high for answered requests. Scores and actions were not affected. Entries already in the log keep what they recorded.
+- IBANs and social security numbers were said to fall under GDPR Art. 9. That article is about special categories such as health and religion; national identification numbers are the subject of Art. 87.
+
 ## 0.6.1 "Brief" — 2026-12-29
 
 The legal statements in the rules, reports and documentation were checked against the consolidated text of Regulation (EU) 2024/1689 of 27 July 2026, which includes the amendments of Regulation (EU) 2026/1744, and against the other acts the rules cite. This was a comparison with the published texts, not a legal opinion.

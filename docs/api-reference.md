@@ -34,7 +34,7 @@ OpenAI-compatible chat completions endpoint. Forwards requests to the configured
       {
         "check": "keywords",
         "score": 10,
-        "details": "[prohibited_emotion] Matched: \"facial expression analysis\"",
+        "details": "[prohibited_emotion] Matched 1 passage(s). AI Act Art. 5(1)(f) Matched text: \"facial expression analysis\".",
         "articleRef": "AI Act Art. 5(1)(f)"
       }
     ]
@@ -51,7 +51,7 @@ Returns system status.
 ```json
 {
   "status": "ok",
-  "version": "0.3.0",
+  "version": "0.7.0",
   "mode": "advisory",
   "domains": ["hr", "finance"],
   "rulesLoaded": 65,
@@ -65,6 +65,8 @@ Returns system status.
   },
   "subscriberCertificate": "none",
   "auditEntries": 1247,
+  "logContent": "full",
+  "contentRetentionDays": null,
   "auth": true,
   "rateLimit": 60
 }

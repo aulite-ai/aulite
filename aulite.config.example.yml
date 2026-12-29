@@ -84,5 +84,12 @@ analysis:
 logging:
   # SQLite database path for tamper-evident audit trail
   database: "./aulite-audit.db"
-  # Not enforced yet: entries are kept until you delete them
-  retentionDays: 365
+  # Text of requests and responses kept in the log:
+  #   full      everything
+  #   redacted  everything but the personal data the patterns recognise
+  #   none      no text, only the facts: time, model, score, detections, action
+  # Can also be set via: AULITE_LOG_CONTENT=redacted
+  content: full
+  # Erase the text of entries older than this many days; the entries stay.
+  # Can also be set via: AULITE_CONTENT_RETENTION_DAYS=200
+  # contentRetentionDays: 200

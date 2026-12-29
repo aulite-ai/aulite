@@ -20,8 +20,8 @@ Codenames are instruments of record and proof — the things people have used to
 |------|----------|------------|
 | 0.5 | **Annals** | A record of events kept year by year |
 | 0.6 | **Brief** | A written statement of the facts and arguments of a case |
-| next | **Charter** | A written grant of rights by an authority |
-| | **Docket** | The official list of proceedings before a court |
+| 0.7 | **Charter** | A written grant of rights by an authority |
+| next | **Docket** | The official list of proceedings before a court |
 | | **Exhibit** | A document or object produced as evidence |
 | | **Folio** | A numbered leaf of a ledger or manuscript |
 | | **Gazette** | An official journal that publishes legal notices |

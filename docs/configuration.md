@@ -46,8 +46,11 @@ rateLimit:
 
 logging:
   database: "./aulite-audit.db"
-  retentionDays: 365      # not enforced yet: entries are kept until you delete them
+  content: full           # text kept in the log: "full", "redacted" or "none"
+  # contentRetentionDays: 200   # erase the text of older entries; the entries stay
 ```
+
+How much text the log keeps, and for how long, is described in [Text and Personal Data in the Audit Log](data-protection.md).
 
 ## Environment Variables
 
@@ -67,6 +70,8 @@ logging:
 | `AULITE_CERTIFICATE` | Path to the [subscriber certificate](subscriber-certificate.md) file | — (none) |
 | `AULITE_DATA_DIR` | Directory for the audit database and the deployment's signing key, when their paths are not set otherwise | — (working directory); `/app/data` in the container image |
 | `AULITE_DATABASE` | Path to the audit database; overrides `logging.database` | `./aulite-audit.db` |
+| `AULITE_LOG_CONTENT` | Text kept in the audit log: `full`, `redacted` or `none` | `full` |
+| `AULITE_CONTENT_RETENTION_DAYS` | Erase the text of entries older than this | — (kept) |
 | `AULITE_SIGNING_KEY_PATH` | Path to the deployment's signing key; overrides `anchor.keyPath` | `./aulite-signing-key.pem` |
 | `AULITE_ANCHOR_ENABLED` | `true` to anchor the audit chain to the transparency log | `false` |
 | `AULITE_ANCHOR_INTERVAL` | Minutes between anchors | `60` |

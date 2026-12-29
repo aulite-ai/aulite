@@ -20,7 +20,7 @@ For streaming requests, steps 8-9 run asynchronously after the stream completes.
 Two-layer system:
 
 **Level 1 — Deterministic (<2ms):**
-- PII detection: 11 EU-specific patterns (email, phone, IBAN, SSN, national IDs)
+- PII detection: 11 patterns (email, phone, IBAN, cards, postal addresses, dates of birth, passports, national IDs)
 - Keyword matching: regex patterns from active domain rule packs
 - Context-aware: common words require HR-context nearby to trigger
 
@@ -32,7 +32,7 @@ Two-layer system:
 
 ## Audit Trail
 
-SQLite with a SHA-256 hash chain; Aulite only ever adds entries:
+SQLite with a SHA-256 hash chain. Aulite only ever adds entries; the one thing it can take away again is the text of an interaction:
 
 ```
 Entry 1: prev_hash = "0",          entry_hash = sha256(...)
@@ -42,12 +42,12 @@ Entry 3: prev_hash = entry_hash₂,  entry_hash = sha256(...)
 
 If any entry is modified, the chain breaks. Verification: `GET /verify`.
 
-The entry hash covers the entry's id, sequence, timestamp, previous hash, request and response bodies, provider, model, risk score, risk level, action, check results, content pack, domains, client id, metadata and subscriber certificate.
+The entry hash covers the entry's id, sequence, timestamp, previous hash, provider, model, risk score, risk level, action, check results, content pack, domains, client id, metadata, subscriber certificate, and a salted digest of the text: the request, the response and the passages the checks quote. The text itself can be left out, redacted, or erased later without breaking the chain: see [Text and Personal Data in the Audit Log](data-protection.md).
 
-Each entry stores the format of its hash in `hash_version`. Entries written before 0.6 have none and keep the hash they were written with: it does not cover `domains`, `client_id` or `metadata` (and, before 0.5, the content pack), so those columns of older entries can be changed without breaking the chain. Older entries were never written with a subscriber record: one that carries a record fails verification, and reports ignore it. An entry cannot be moved back to the older format, because the version is itself part of the hash.
+Each entry stores the format of its hash in `hash_version`, and keeps the one it was written with. Entries written by 0.6 (format 2) cover the text directly instead of through a digest. Entries written before 0.6 have no format number, and their hash does not cover `domains`, `client_id` or `metadata` (and, before 0.5, the content pack), so those columns of older entries can be changed without breaking the chain. Older entries were never written with a subscriber record: one that carries a record fails verification, and reports ignore it. An entry cannot be moved to another format, because the version is itself part of the hash.
 
 Two tables:
-- `audit_entries` — one row per request (request/response bodies, scores, metadata)
+- `audit_entries` — one row per request (scores, checks, metadata, and the text as far as it is kept)
 - `check_details` — normalized check results for efficient dashboard queries
 
 ## Rule Pack System
