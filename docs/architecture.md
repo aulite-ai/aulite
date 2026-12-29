@@ -32,7 +32,7 @@ Two-layer system:
 
 ## Audit Trail
 
-Append-only SQLite with SHA-256 hash chain:
+SQLite with a SHA-256 hash chain; Aulite only ever adds entries:
 
 ```
 Entry 1: prev_hash = "0",          entry_hash = sha256(...)

@@ -98,9 +98,9 @@ export function getTopCategories(db: Database.Database, range: DateRange, limit 
     SELECT
       cd.category,
       COUNT(*) as count,
-      ROUND(AVG(cd.risk_score), 2) as avg_score,
-      MAX(cd.risk_score) as max_score,
-      cd.article_ref
+      ROUND(AVG(cd.risk_score), 2) as avgScore,
+      MAX(cd.risk_score) as maxScore,
+      cd.article_ref as articleRef
     FROM check_details cd
     JOIN audit_entries ae ON cd.audit_entry_id = ae.id
     WHERE ae.timestamp >= @from AND ae.timestamp <= @to

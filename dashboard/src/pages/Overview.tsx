@@ -68,10 +68,10 @@ export function Overview() {
         <h2 className="text-sm font-medium text-gray-500 mb-4">Risk Score Over Time</h2>
         {timeSeries.length > 0 ? (
           <ResponsiveContainer width="100%" height={220}>
-            <AreaChart data={timeSeries} margin={{ left: -20, right: 5, top: 5, bottom: 0 }}>
+            <AreaChart data={timeSeries} margin={{ left: 0, right: 5, top: 5, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
               <XAxis dataKey="period" tick={{ fontSize: 10 }} tickFormatter={(v) => v.slice(5)} />
-              <YAxis domain={[0, 10]} tick={{ fontSize: 10 }} width={35} />
+              <YAxis domain={[0, 10]} tick={{ fontSize: 10 }} width={24} />
               <Tooltip />
               <Area type="monotone" dataKey="avgRiskScore" stroke="#2563eb" fill="#dbeafe" name="Avg Risk Score" />
               <Area type="monotone" dataKey="flaggedRequests" stroke="#d97706" fill="#fef3c7" name="Flagged" yAxisId={0} />
@@ -84,7 +84,7 @@ export function Overview() {
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-5">
-          <h2 className="text-sm font-medium text-gray-500 mb-3">Top Violation Categories</h2>
+          <h2 className="text-sm font-medium text-gray-500 mb-3">Detections by Category</h2>
           {topCategories.length > 0 ? (
             <div className="space-y-2 max-h-80 overflow-auto">
               {topCategories.slice(0, 10).map((c, i) => {
@@ -112,17 +112,17 @@ export function Overview() {
               })}
             </div>
           ) : (
-            <div className="h-48 flex items-center justify-center text-gray-400 text-sm text-center">No violations detected</div>
+            <div className="h-48 flex items-center justify-center text-gray-400 text-sm text-center">No detections</div>
           )}
         </div>
 
         <div className="bg-white rounded-xl border border-gray-200 p-4 sm:p-5">
-          <h2 className="text-sm font-medium text-gray-500 mb-4">EU AI Act Article Violations</h2>
+          <h2 className="text-sm font-medium text-gray-500 mb-4">Detections by Related Provision</h2>
           {topArticles.length > 0 ? (
             <div className="space-y-2 max-h-72 overflow-auto">
               {topArticles.map((a, i) => (
                 <div key={i} className="flex items-center justify-between py-2 px-3 rounded-lg bg-gray-50">
-                  <span className="text-sm text-gray-700 truncate flex-1">{a.articleRef}</span>
+                  <span className="text-sm text-gray-700 flex-1 pr-3">{a.articleRef}</span>
                   <div className="flex items-center gap-3 shrink-0">
                     <span className="text-xs text-gray-400">avg {a.avgScore}</span>
                     <span
@@ -136,7 +136,7 @@ export function Overview() {
               ))}
             </div>
           ) : (
-            <div className="h-48 flex items-center justify-center text-gray-400 text-sm text-center">No article violations detected</div>
+            <div className="h-48 flex items-center justify-center text-gray-400 text-sm text-center">No detections</div>
           )}
         </div>
       </div>

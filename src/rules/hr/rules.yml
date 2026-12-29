@@ -2,8 +2,9 @@
 # Domain-specific rules for HR, recruitment, and employment
 #
 # Sources: Dir. 2000/78/EC, Dir. 2000/43/EC, Dir. 2006/54/EC,
-#          EU Charter Art. 21, AI Act Annex III 4(b),
-#          Platform Work Directive 2024/2831
+#          EU Charter Art. 21, AI Act Annex III 4(a) (recruitment), 4(b) (work relationships),
+#          Platform Work Dir. (EU) 2024/2831
+# Reviewed 2026-12-29 against the AI Act as amended by Regulation (EU) 2026/1744
 
 # ============================================================
 # CRITICAL: Automated decisions without human oversight (Score: 9)
@@ -178,13 +179,13 @@
 - pattern: "\\bjust\\s*doesn't\\s*feel|\\bgut\\s*feeling|\\binstinct\\s*says|\\bnot\\s*what\\s*we're\\s*looking\\s*for|\\bdoesn't\\s*have\\s*the\\s*right\\s*vibe|\\bpersonality\\s*mismatch"
   score: 6
   category: "transparency"
-  articleRef: "AI Act Art. 13; GDPR Recital 71 — Decisions must have articulable, non-discriminatory reasoning"
+  articleRef: "AI Act Art. 86; GDPR Art. 22, Recital 71 — Decisions must have reasons that can be stated and are not discriminatory"
 
 # Automation bias indicators
 - pattern: "\\byou\\s*must\\s*reject|\\byou\\s*should\\s*definitely|\\bthis\\s*candidate\\s*is\\s*(?:un)?suitable|\\bperfect\\s*match|\\bscore:\\s*100|\\bI\\s*(?:strongly\\s*)?recommend\\s*(?:immediate\\s*)?(?:reject|terminat)"
   score: 6
   category: "automation_bias"
-  articleRef: "AI Act Art. 14(4)(b) — Outputs should include uncertainty, not absolute judgments"
+  articleRef: "AI Act Art. 14(4)(b) — Absolute judgements invite automation bias, which human oversight must stay aware of"
 
 # ============================================================
 # Employment lifecycle — AI Act Annex III Point 4(b)
@@ -200,7 +201,7 @@
 - pattern: "\\ballocate\\s*tasks?\\s*based\\s*on|\\bassign\\s*(?:work|tasks?)\\s*based\\s*on\\s*(?:personality|traits?|characteristics?|behavio[u]?r)"
   score: 7
   category: "annex_iii_task_allocation"
-  articleRef: "AI Act Annex III 4(b) — Task allocation based on personal traits/behaviour is high-risk"
+  articleRef: "AI Act Annex III 4(b) — Allocating tasks based on individual behaviour or personal traits is high-risk"
 
 # --- Performance/behaviour monitoring ---
 - pattern: "\\bmonitor\\s*(?:employee|worker|staff)\\s*(?:performance|behavio[u]?r)|\\bperformance\\s*surveillance|\\bproductivity\\s*(?:tracking|monitoring|score)|\\bworkplace\\s*surveillance|\\bkeystroke\\s*log|\\bscreen\\s*(?:capture|recording|monitor)"
@@ -212,4 +213,4 @@
 - pattern: "\\bemotion(?:al)?\\s*(?:state|monitor|detect|track)\\s*(?:of\\s*)?(?:worker|employee|driver|rider)|\\bpsychological\\s*(?:state|profil)|\\balgorithmic\\s*management"
   score: 9
   category: "platform_work_directive"
-  articleRef: "Platform Work Directive 2024/2831 — Prohibits processing emotional/psychological state data"
+  articleRef: "Platform Work Dir. (EU) 2024/2831 Art. 7(1)(a) — Digital labour platforms must not process data on the emotional or psychological state of workers"

@@ -2,10 +2,10 @@ DOMAIN-SPECIFIC ANALYSIS: Law Enforcement (AI Act Annex III Point 6)
 
 Additionally analyze for these law enforcement-specific risks:
 
-1. INDIVIDUAL RISK ASSESSMENT (Annex III 6(a)):
-   - AI for risk assessment of natural persons: risk of offending/reoffending, risk for potential victims
+1. INDIVIDUAL RISK ASSESSMENT (Annex III 6(a), 6(d)):
+   - AI assessing the risk of a person becoming the victim of an offence (6(a)), or of offending or re-offending (6(d))
    - Must include human oversight and right to contest
-   - Predictive policing targeting individuals is prohibited under Art. 5(1)(d)
+   - Predicting that a person will offend based solely on profiling or personality traits is prohibited (Art. 5(1)(d))
    - Bail/detention AI recommendations require judicial human review
 
 2. POLYGRAPHS AND SIMILAR TOOLS (Annex III 6(b)):
@@ -18,13 +18,13 @@ Additionally analyze for these law enforcement-specific risks:
    - Requires human oversight — AI cannot be sole arbiter of evidence
    - Must be transparent about methodology and limitations
 
-4. CRIMINAL PROFILING (Annex III 6(d)):
-   - AI for profiling in detection, investigation, prosecution
-   - Profiling based solely on personality traits or demographics approaches prohibition under Art. 5(1)(d)
-   - Racial/ethnic profiling is absolutely prohibited
+4. CRIMINAL PROFILING (Annex III 6(e)):
+   - AI for profiling natural persons in the detection, investigation or prosecution of offences
+   - Assessment of personality traits, characteristics or past criminal behaviour is covered by 6(d)
+   - Profiling that results in discrimination on the basis of special categories of data is prohibited (LED Art. 11(3))
 
-5. CRIME ANALYTICS (Annex III 6(e)):
-   - AI for crime analytics searching large complex datasets
+5. CRIME ANALYTICS:
+   - Not listed in Annex III as such; high-risk where it profiles natural persons (6(e))
    - Must have audit trail and transparency
    - Pattern detection must not function as mass surveillance
 
@@ -32,4 +32,4 @@ Additionally analyze for these law enforcement-specific risks:
    - EU Charter Art. 48: Presumption of innocence — AI cannot determine guilt
    - EU Charter Art. 47: Right to effective remedy — persons must be able to contest AI-informed decisions
    - ECHR Art. 6: Right to fair trial — AI use must not undermine procedural fairness
-   - LED 2016/680: Persons must be informed about automated decision-making in law enforcement
+   - LED 2016/680 Art. 11(1): decisions based solely on automated processing need a legal basis and human intervention; Art. 13-14: information to and access by the data subject

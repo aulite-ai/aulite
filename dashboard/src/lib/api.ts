@@ -79,7 +79,7 @@ export async function fetchHealth(): Promise<HealthInfo> {
   return res.json();
 }
 
-export function downloadReport(type: "audit" | "fria" | "incidents", from?: string, to?: string): void {
+export function downloadReport(type: "audit" | "fria" | "incidents" | "monitoring", from?: string, to?: string): void {
   const params = new URLSearchParams();
   if (from) params.set("from", from);
   if (to) params.set("to", to);

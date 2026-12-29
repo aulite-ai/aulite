@@ -12,11 +12,13 @@ const COLORS = {
 const LEFT = 50;
 const RIGHT = 545;
 const WIDTH = RIGHT - LEFT;
+/** Text stops here, above the footer: A4 is 842 high and the footer starts at 780. */
+const BOTTOM_MARGIN = 72;
 
 export function createDoc(): PDFKit.PDFDocument {
   return new PDFDocument({
     size: "A4",
-    margins: { top: 50, bottom: 50, left: LEFT, right: 50 },
+    margins: { top: 50, bottom: BOTTOM_MARGIN, left: LEFT, right: 50 },
     // Pages are kept until the end, so that footer() can go back to each one
     // once the number of pages is known.
     bufferPages: true,
@@ -45,7 +47,14 @@ export function header(doc: PDFKit.PDFDocument, title: string, subtitle: string)
   doc.x = LEFT;
 }
 
+/** Height left on the page for text. */
+function room(doc: PDFKit.PDFDocument): number {
+  return doc.page.height - doc.page.margins.bottom - doc.y;
+}
+
 export function sectionTitle(doc: PDFKit.PDFDocument, text: string): void {
+  // A title is not left at the foot of a page without the text it belongs to.
+  if (room(doc) < 80) doc.addPage();
   doc
     .moveDown(0.5)
     .fontSize(14)
@@ -83,41 +92,53 @@ export function riskBadge(doc: PDFKit.PDFDocument, score: number, label: string)
   doc.x = LEFT;
 }
 
+/** Longest text printed in a table cell. Longer text is cut and marked. */
+const MAX_CELL = 240;
+const MIN_ROW = 18;
+const CELL_GAP = 6;
+/** A table up to this height is moved to the next page rather than split. */
+const KEEP_TOGETHER = 220;
+
+/** Rows are as high as their longest cell, so that nothing is cut short or printed over the next row. */
 export function table(doc: PDFKit.PDFDocument, headers: string[], rows: string[][], colWidths: number[]): void {
-  let y = doc.y;
-  const rowHeight = 18;
-
-  const tableHeight = (rows.length + 1) * rowHeight + 10;
-  if (y + tableHeight > 750) {
-    doc.addPage();
-    y = doc.y;
-  }
-
-  doc.fontSize(9).fillColor(COLORS.primary);
-  let x = LEFT;
-  for (let i = 0; i < headers.length; i++) {
-    doc.text(headers[i], x, y, { width: colWidths[i], align: "left" });
-    x += colWidths[i];
-  }
-  y += rowHeight;
-
-  doc.moveTo(LEFT, y - 4).lineTo(RIGHT, y - 4).strokeColor("#dddddd").lineWidth(0.5).stroke();
-
-  doc.fontSize(9).fillColor("#333333");
-  for (const row of rows) {
-    if (y > 750) {
-      doc.addPage();
-      y = doc.y;
-    }
-
-    x = LEFT;
-    for (let i = 0; i < row.length; i++) {
-      const text = row[i].length > 60 ? row[i].slice(0, 57) + "..." : row[i];
-      doc.text(text, x, y, { width: colWidths[i], align: "left" });
+  doc.fontSize(9);
+  const cut = (text: string) => (text.length > MAX_CELL ? `${text.slice(0, MAX_CELL - 3)}...` : text);
+  const heightOf = (cells: string[]) =>
+    Math.max(MIN_ROW, ...cells.map((cell, i) => doc.heightOfString(cell, { width: colWidths[i] - CELL_GAP }) + 7));
+  const print = (cells: string[], y: number) => {
+    let x = LEFT;
+    for (let i = 0; i < cells.length; i++) {
+      doc.text(cells[i], x, y, { width: colWidths[i] - CELL_GAP, align: "left" });
       x += colWidths[i];
     }
-    y += rowHeight;
-  }
+  };
+  const printHeader = (y: number): number => {
+    doc.fontSize(9).fillColor(COLORS.primary);
+    print(headers, y);
+    const below = y + heightOf(headers);
+    doc.moveTo(LEFT, below - 4).lineTo(RIGHT, below - 4).strokeColor("#dddddd").lineWidth(0.5).stroke();
+    doc.fontSize(9).fillColor("#333333");
+    return below;
+  };
+
+  const cells = rows.map((row) => row.map(cut));
+  const heights = cells.map(heightOf);
+  const total = heights.reduce((sum, h) => sum + h, heightOf(headers));
+
+  // A long table starts here if there is room for its header and two rows, and
+  // repeats the header on each page.
+  const needed = total <= KEEP_TOGETHER ? total : heightOf(headers) + (heights[0] ?? 0) + (heights[1] ?? 0);
+  if (needed > room(doc)) doc.addPage();
+
+  let y = printHeader(doc.y);
+  cells.forEach((row, i) => {
+    if (y + heights[i] > doc.page.height - doc.page.margins.bottom) {
+      doc.addPage();
+      y = printHeader(doc.y);
+    }
+    print(row, y);
+    y += heights[i];
+  });
 
   doc.x = LEFT;
   doc.y = y + 5;

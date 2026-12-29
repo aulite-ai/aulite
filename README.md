@@ -3,7 +3,7 @@
 <img src="docs/banner.jpg" alt="Aulite — EU AI Act Compliance Proxy" width="100%" />
 
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-325%20passing-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/tests-346%20passing-brightgreen.svg)]()
 [![Docker Pulls](https://img.shields.io/docker/pulls/el1ght/aulite.svg?logo=docker&logoColor=white)](https://hub.docker.com/r/el1ght/aulite)
 [![Docker Size](https://img.shields.io/docker/image-size/el1ght/aulite/latest?logo=docker&logoColor=white&label=image)](https://hub.docker.com/r/el1ght/aulite)
 [![Node](https://img.shields.io/badge/node-%3E%3D22-339933.svg?logo=node.js&logoColor=white)]()
@@ -24,14 +24,14 @@
 
 ---
 
-Aulite is a transparent HTTP proxy that sits between your application and any AI provider. It analyzes every request and response for EU AI Act compliance risks, logs everything into a tamper-proof hash-chained audit trail, and generates legal-grade PDF reports.
+Aulite is a transparent HTTP proxy that sits between your application and any AI provider. It screens every request and response for wording that points to EU AI Act risks, logs everything into a tamper-evident, hash-chained audit trail, and turns that log into PDF reports structured by the articles of the Act.
 
 Your application changes one URL. Everything else works exactly as before.
 
 <div align="center">
 <img src="docs/screenshots/dashboard-overview.png" alt="Dashboard Overview" width="800" />
 <br/>
-<sub>Compliance Overview — real-time risk monitoring with violation categories and article references</sub>
+<sub>Compliance Overview with sample data — detections by category and by related provision</sub>
 </div>
 
 ```python
@@ -43,14 +43,21 @@ client = OpenAI(
 
 ## Why
 
-The EU AI Act (Regulation 2024/1689) enforcement for high-risk AI systems begins **August 2, 2026**. Non-compliance fines reach **EUR 35M or 7% of global revenue**.
+The EU AI Act (Regulation (EU) 2024/1689) requires high-risk AI systems to log their operation (Art. 12) and their deployers to keep those logs and monitor the system (Art. 26). After the amendments of Regulation (EU) 2026/1744:
+
+- the obligations for high-risk systems listed in Annex III (hiring, credit scoring, insurance, education and others) apply from **2 December 2027**, and to systems already in use by then only after a significant change of their design (systems for public authorities: by 2 August 2030 in any case);
+- the bans on prohibited practices (Art. 5) and the transparency duties (Art. 50) already apply.
+
+Fines go up to EUR 35 million or 7% of worldwide annual turnover for prohibited practices, and up to EUR 15 million or 3% for breaches of the obligations of providers and deployers (Art. 99).
 
 Aulite helps you:
 
-- **Detect** prohibited practices, discrimination, and oversight violations in real time
+- **Detect** wording that points to prohibited practices, discrimination or missing human oversight, as requests pass through
 - **Log** every AI interaction in a tamper-evident audit trail (Art. 12)
-- **Report** to regulators with pre-filled FRIA drafts and incident reports (Art. 27, 73)
-- **Prove** compliance with hash-chain verification that auditors can independently verify
+- **Report** with drafts filled in from the log: audit report, fundamental rights impact assessment, monitoring data, events to assess as incidents (Art. 12, 27, 72, 73)
+- **Show** auditors a log whose integrity they can check themselves
+
+Aulite is a tool, not legal advice. A detection is a match, not a finding that a law was breached, and using Aulite does not by itself make a system compliant.
 
 ## Quick Start
 
@@ -97,22 +104,22 @@ Base rules (Art. 5 prohibitions, GDPR Art. 9) are always active.
 **Audit Trail**
 
 - SHA-256 hash chain — each entry contains the hash of the previous entry
-- Tamper-evident, append-only SQLite with WAL mode
+- Tamper-evident log in SQLite, kept on your own disk
 - Verifiable at any time via `/verify` endpoint
-- Minimum 6 months retention per Art. 26(6)
+- Entries are kept until you delete them (Arts. 19 and 26(6) require at least 6 months)
 
 **Reports**
 
 - Art. 12 Compliance Audit Report (PDF)
 - Art. 27 Fundamental Rights Impact Assessment draft (PDF)
-- Art. 72 Post-Market Monitoring Report (PDF)
-- Art. 73 Serious Incident Report (PDF)
+- Art. 72 Post-Market Monitoring Data (PDF)
+- Art. 73 Events to Assess as Serious Incidents (PDF)
 
 **Dashboard**
 
 - Real-time compliance overview with risk score trends
 - Flagged request browser with detail view
-- Compliance page with article violation breakdown
+- Compliance page with detections by article
 - One-click PDF report generation
 
 **Provider Support**
@@ -120,7 +127,7 @@ Base rules (Art. 5 prohibitions, GDPR Art. 9) are always active.
 - OpenAI, Anthropic, Azure OpenAI
 - Any OpenAI-compatible API (Ollama, vLLM, LocalAI, llama.cpp)
 - Auto-routing by model name — `claude-*` → Anthropic, `gpt-*` → OpenAI
-- SSE streaming with zero latency penalty
+- SSE streaming: responses are passed on as they arrive and analysed after the stream ends
 
 ## Configuration
 
@@ -149,7 +156,7 @@ Client App  →  Aulite (:3000)  →  AI Provider
               Dashboard + Reports
 ```
 
-Self-hosted. Single Docker container. Your data never leaves your infrastructure.
+Self-hosted. Single Docker container. The audit log stays on your infrastructure. Requests go to the AI provider you configure, and nowhere else unless you turn on the LLM judge (sends text to Anthropic) or public anchoring (publishes hashes of the log).
 
 See [Architecture docs](docs/architecture.md) for the full request flow.
 
@@ -161,7 +168,7 @@ cd aulite
 npm install
 cd dashboard && npm install && cd ..
 npm run dev          # start with hot reload
-npm test             # 108 tests
+npm test
 npm run build        # production build
 ```
 

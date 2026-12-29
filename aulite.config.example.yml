@@ -56,18 +56,6 @@ analysis:
   # Can also be set via: AULITE_RULES_DIR=/path/to/rules
   # rulesDir: ./my-rules
 
-# API authentication (recommended for production)
-# Clients must send x-api-key header or Authorization: Bearer <key>
-# Can also be set via: AULITE_API_KEYS=key1,key2
-# auth:
-#   apiKeys:
-#     - "your-secret-key-here"
-
-# Rate limiting (per API key, sliding window)
-# Can also be set via: AULITE_RATE_LIMIT=60
-# rateLimit:
-#   requestsPerMinute: 60
-
   # LLM Judge: secondary AI-powered analysis for deeper compliance checks
   llmJudge:
     enabled: false
@@ -81,8 +69,20 @@ analysis:
     warn: 4    # Scores >= 4 generate warnings in audit log
     block: 7   # Scores >= 7 block requests (enforcing mode only)
 
+# API authentication (recommended for production)
+# Clients must send x-api-key header or Authorization: Bearer <key>
+# Can also be set via: AULITE_API_KEYS=key1,key2
+# auth:
+#   apiKeys:
+#     - "your-secret-key-here"
+
+# Rate limiting (per API key, sliding window)
+# Can also be set via: AULITE_RATE_LIMIT=60
+# rateLimit:
+#   requestsPerMinute: 60
+
 logging:
   # SQLite database path for tamper-evident audit trail
   database: "./aulite-audit.db"
-  # How long to retain audit entries
+  # Not enforced yet: entries are kept until you delete them
   retentionDays: 365

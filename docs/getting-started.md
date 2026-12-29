@@ -1,6 +1,6 @@
 # Getting Started
 
-Aulite is a transparent HTTP proxy that sits between your application and any AI provider. It analyzes every request and response for EU AI Act compliance, logs everything into a tamper-evident audit trail, and provides compliance reports.
+Aulite is a transparent HTTP proxy that sits between your application and any AI provider. It screens every request and response for wording that points to EU AI Act risks, logs everything into a tamper-evident audit trail, and generates reports from it.
 
 ## Quick Start (Docker)
 
@@ -43,8 +43,8 @@ That's it. Your application works exactly as before — Aulite transparently pro
 
 - **Dashboard** at `http://localhost:3000` — real-time compliance overview
 - **Audit trail** — every request logged with SHA-256 hash chain
-- **PDF reports** — Art. 12 audit, Art. 27 FRIA, Art. 73 incident reports
-- **Risk scoring** — 0-10 scale mapped to specific EU AI Act articles
+- **PDF reports** — Art. 12 audit report, Art. 27 FRIA draft, Art. 72 monitoring data, Art. 73 events to assess
+- **Risk scoring** — 0-10 scale, with the provision each detection relates to
 
 ## Next Steps
 

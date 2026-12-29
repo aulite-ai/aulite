@@ -1,4 +1,4 @@
-import { FileText, Download, Shield, AlertTriangle } from "lucide-react";
+import { Activity, FileText, Download, Shield, AlertTriangle } from "lucide-react";
 import { downloadReport } from "@/lib/api";
 import { useDateRange } from "@/hooks/useDateRange";
 
@@ -7,7 +7,7 @@ const REPORTS = [
     id: "audit" as const,
     title: "Compliance Audit Report",
     article: "Art. 12 — Record-Keeping",
-    description: "Evidence of continuous automated monitoring. Includes risk distribution, top violations, article references, and audit trail integrity verification.",
+    description: "What was logged in the period: risk distribution, detections with the provisions they relate to, and the checks of the audit trail's integrity.",
     icon: FileText,
     color: "bg-blue-50 text-blue-600 border-blue-200",
   },
@@ -15,17 +15,25 @@ const REPORTS = [
     id: "fria" as const,
     title: "Fundamental Rights Impact Assessment",
     article: "Art. 27 — FRIA Draft",
-    description: "Pre-filled draft with 6 mandatory sections (a-f). Sections requiring human input are marked [ACTION REQUIRED]. Based on monitoring data.",
+    description: "Draft along the six elements of Art. 27(1). Required from public bodies, providers of public services, and deployers of AI for credit scoring or life and health insurance; voluntary for others.",
     icon: Shield,
     color: "bg-purple-50 text-purple-600 border-purple-200",
   },
   {
     id: "incidents" as const,
-    title: "Incident Report",
+    title: "Events to Assess as Incidents",
     article: "Art. 73 — Serious Incidents",
-    description: "Documents blocked and critical-risk requests. Includes incident details, compliance checks, and required actions for market surveillance notification.",
+    description: "Requests that were blocked or scored 7 or higher. A person decides whether one of them is a serious incident; the report says who then informs whom, and by when.",
     icon: AlertTriangle,
     color: "bg-red-50 text-red-600 border-red-200",
+  },
+  {
+    id: "monitoring" as const,
+    title: "Monitoring Data",
+    article: "Art. 72 — Post-Market Monitoring",
+    description: "Requests, scores, detections and models over the period, for the provider's monitoring system or the deployer's own monitoring (Art. 26(5)).",
+    icon: Activity,
+    color: "bg-emerald-50 text-emerald-700 border-emerald-200",
   },
 ];
 
@@ -80,9 +88,8 @@ export function Reports() {
       <div className="max-w-2xl bg-gray-50 rounded-xl border border-gray-200 p-4 sm:p-5">
         <h3 className="text-sm font-medium text-gray-700 mb-2">Retention Requirements</h3>
         <ul className="text-sm text-gray-500 space-y-1">
-          <li>Art. 26(6) — Deployers must retain logs for at least <strong>6 months</strong></li>
-          <li>Art. 11 — Technical documentation retained for <strong>10 years</strong></li>
-          <li>Art. 73 — Incident reports: <strong>15 days</strong> standard, <strong>2 days</strong> critical</li>
+          <li>Arts. 19 and 26(6) — Logs are kept for at least <strong>6 months</strong></li>
+          <li>Art. 18 — The provider keeps the technical documentation for <strong>10 years</strong></li>
         </ul>
       </div>
     </div>

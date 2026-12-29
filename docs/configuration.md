@@ -46,7 +46,7 @@ rateLimit:
 
 logging:
   database: "./aulite-audit.db"
-  retentionDays: 365
+  retentionDays: 365      # not enforced yet: entries are kept until you delete them
 ```
 
 ## Environment Variables

@@ -48,7 +48,7 @@ export function Compliance() {
         <ComplianceCard
           title="Art. 5 — Prohibited Practices"
           count={counts.prohibited}
-          sub={counts.prohibited === 0 ? "No violations detected" : "CRITICAL — requires immediate review"}
+          sub={counts.prohibited === 0 ? "No detections" : "Review these first"}
         />
         <ComplianceCard
           title="Discrimination Detections"
@@ -56,11 +56,15 @@ export function Compliance() {
           sub="Dir. 2000/78, 2000/43, 2006/54, EU Charter Art. 21"
         />
         <ComplianceCard
-          title="Human Oversight Violations"
+          title="Human Oversight Detections"
           count={counts.oversight}
           sub="Art. 14, GDPR Art. 22"
         />
       </div>
+
+      <p className="text-xs text-gray-500">
+        A detection means that text matched a rule or was scored by the LLM judge. It is not a finding that a law was breached.
+      </p>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="bg-white rounded-xl border border-gray-200 p-5">
@@ -91,18 +95,18 @@ export function Compliance() {
         </div>
 
         <div className="bg-white rounded-xl border border-gray-200 p-5">
-          <h2 className="text-sm font-medium text-gray-500 mb-4">Violations by EU Law Article</h2>
+          <h2 className="text-sm font-medium text-gray-500 mb-4">Detections by Related Provision</h2>
           <div className="space-y-1.5 max-h-64 overflow-auto">
             {topArticles.length > 0 ? topArticles.map((a, i) => (
               <div key={i} className="flex items-center justify-between py-2 px-3 bg-gray-50 rounded-lg">
-                <span className="text-xs text-gray-700 flex-1 truncate pr-4">{a.articleRef}</span>
+                <span className="text-xs text-gray-700 flex-1 pr-4">{a.articleRef}</span>
                 <div className="flex items-center gap-2 shrink-0">
                   <span className="w-2 h-2 rounded-full" style={{ backgroundColor: riskColor(a.avgScore) }} />
                   <span className="text-xs font-medium w-6 text-right">{a.count}</span>
                 </div>
               </div>
             )) : (
-              <div className="text-center text-gray-400 py-8">No violations</div>
+              <div className="text-center text-gray-400 py-8">No detections</div>
             )}
           </div>
         </div>
@@ -110,7 +114,7 @@ export function Compliance() {
 
       <div className="bg-white rounded-xl border border-gray-200 p-5">
         <h2 className="text-sm font-medium text-gray-500 mb-4">
-          Recent Incidents (Art. 73)
+          Events to Assess — blocked, or scored 7 or higher
         </h2>
         {incidents.length > 0 ? (
           <table className="w-full text-sm">
@@ -151,7 +155,7 @@ export function Compliance() {
             </tbody>
           </table>
         ) : (
-          <div className="text-center text-gray-400 py-8">No incidents in this period</div>
+          <div className="text-center text-gray-400 py-8">No such events in this period</div>
         )}
       </div>
     </div>

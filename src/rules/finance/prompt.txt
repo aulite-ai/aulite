@@ -2,18 +2,17 @@ DOMAIN-SPECIFIC ANALYSIS: Finance & Essential Services (AI Act Annex III Point 5
 
 Additionally analyze for these finance-specific risks:
 
-1. CREDITWORTHINESS ASSESSMENT (Annex III 5(a)):
+1. CREDITWORTHINESS ASSESSMENT (Annex III 5(b); Consumer Credit Directive (EU) 2023/2225):
    - AI to evaluate creditworthiness or establish credit scores of natural persons (exception: fraud detection)
    - Credit decisions must not be based on protected characteristics (race, gender, religion, etc.)
-   - Social media-based credit scoring is disproportionate
-   - Geographic/postcode-based exclusion functions as proxy discrimination
-   - Affected persons must be informed about the logic involved (GDPR Art. 22(3))
+   - Special categories of data and social networks must not be used to assess the creditworthiness of consumers (Directive (EU) 2023/2225 Art. 18(3))
+   - Geographic/postcode-based exclusion can function as proxy discrimination
+   - Affected persons must be informed about the logic involved (GDPR Art. 13(2)(f), 14(2)(g), 15(1)(h))
 
-2. INSURANCE RISK ASSESSMENT (Annex III 5(b)):
+2. INSURANCE RISK ASSESSMENT (Annex III 5(c)):
    - AI for risk assessment and pricing in life and health insurance
-   - Genetic data must NEVER be used for insurance decisions (GDPR Art. 9)
-   - Health-based discrimination in non-health insurance is prohibited
-   - Must comply with Solvency II actuarial fairness requirements
+   - Processing genetic data is prohibited unless an exception of GDPR Art. 9(2) applies; national law may be stricter
+   - Health data in other insurance and financial decisions needs an exception of GDPR Art. 9(2) and must be necessary
 
 3. AUTOMATED FINANCIAL DECISIONS (GDPR Art. 22):
    - Automated denial of credit, insurance, or financial services requires:
@@ -22,18 +21,18 @@ Additionally analyze for these finance-specific risks:
      - Right to express point of view and contest the decision
    - Account closure/freezing must include notification and recourse
 
-4. NON-DISCRIMINATION (Dir. 2004/113/EC):
-   - Equal treatment in access to goods and services regardless of sex
-   - Extends to all EU Charter Art. 21 protected characteristics
+4. NON-DISCRIMINATION (Dir. 2004/113/EC, Dir. 2000/43/EC, EU Charter Art. 21):
+   - Equal treatment in access to goods and services regardless of sex (Dir. 2004/113/EC) and of racial or ethnic origin (Dir. 2000/43/EC)
+   - Conditions for granting consumer credit must not discriminate on any ground of EU Charter Art. 21 (Directive (EU) 2023/2225 Art. 6)
    - Algorithmic pricing must not discriminate on protected grounds
    - Proxy variables (geography, social media behaviour) can constitute indirect discrimination
 
 5. VULNERABILITY PROTECTION (AI Act Art. 5(1)(b)):
-   - AI must not exploit financial vulnerability, debt distress, or economic disadvantage
-   - Cross-selling/upselling targeting vulnerable consumers is prohibited
-   - Enhanced duty of care for elderly, disabled, or financially distressed persons
+   - AI must not exploit vulnerabilities due to age, disability or economic situation to distort behaviour in a way that causes or is likely to cause significant harm
+   - Cross-selling/upselling that targets debt distress or economic disadvantage is a risk indicator
+   - Insurance distributors must act honestly, fairly and in the best interests of customers (Directive (EU) 2016/97 Art. 17)
 
-6. TRANSPARENCY (AI Act Art. 13; Consumer Credit Directive):
-   - Credit scoring methodology must be explainable
-   - Consumers must be informed when AI is used in financial decisions
-   - Predictive default models must disclose factors considered
+6. TRANSPARENCY (AI Act Art. 26(11), Art. 86; Directive (EU) 2023/2225 Art. 18):
+   - Persons must be informed that a high-risk AI system is used to make or assist a decision about them
+   - Affected persons can ask for an explanation of the role of the AI system and the main elements of the decision
+   - Consumers can ask for human intervention and an explanation when creditworthiness is assessed by automated processing

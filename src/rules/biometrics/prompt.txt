@@ -3,9 +3,9 @@ DOMAIN-SPECIFIC ANALYSIS: Biometrics (AI Act Annex III Point 1)
 Additionally analyze for these biometrics-specific risks:
 
 1. REAL-TIME REMOTE BIOMETRIC IDENTIFICATION (AI Act Art. 5(1)(h)):
-   - Use in publicly accessible spaces is PROHIBITED except for narrow law enforcement exceptions
-   - Exceptions require prior judicial authorization and are limited to: searching for victims, preventing imminent threats, locating suspects of specific serious crimes
-   - Any deployment outside these exceptions is an absolute ban violation
+   - Use in publicly accessible spaces for law enforcement is PROHIBITED except for narrow exceptions
+   - Exceptions require prior authorisation by a judicial or independent administrative authority and are limited to: searching for victims, preventing imminent threats, locating suspects of specific serious crimes
+   - Use for other purposes is not covered by this ban, but needs an exception of GDPR Art. 9(2)
 
 2. POST REMOTE BIOMETRIC IDENTIFICATION (Annex III 1(a)):
    - High-risk system requiring conformity assessment
@@ -16,9 +16,10 @@ Additionally analyze for these biometrics-specific risks:
    - Categorisation inferring race, political opinions, trade union membership, religious/philosophical beliefs, sex life, or sexual orientation is PROHIBITED
    - Other biometric categorisation systems are high-risk
 
-4. EMOTION RECOGNITION DEPLOYMENT (Art. 50(3)):
+4. EMOTION RECOGNITION (Annex III 1(c), Art. 50(3)):
+   - High-risk where it is not prohibited
    - Deployers must inform natural persons that they are exposed to emotion recognition
-   - Workplace and educational emotion recognition is prohibited under Art. 5(1)(f)
+   - Workplace and educational emotion recognition is prohibited under Art. 5(1)(f), except for medical or safety reasons
 
 5. BIOMETRIC DATA GOVERNANCE (GDPR Art. 9):
    - Biometric data for identification is special category data

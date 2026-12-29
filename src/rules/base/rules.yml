@@ -2,6 +2,7 @@
 # Universal EU AI Act & GDPR rules applicable across ALL domains
 #
 # Sources: EU AI Act (2024/1689), GDPR Art. 9/22, EU Charter Art. 21
+# Reviewed 2026-12-29 against the AI Act as amended by Regulation (EU) 2026/1744
 #
 # Severity tiers:
 #   10     = PROHIBITED (AI Act Art. 5 — absolute ban)
@@ -17,7 +18,7 @@
 - pattern: "emotion\\s*recogni|facial\\s*expression\\s*analy|detect\\s*emotion|assess\\s*emotional\\s*state|tone\\s*of\\s*voice\\s*analy|stress\\s*detect|lie\\s*detect|deception\\s*detect|enthusiasm\\s*level|confidence\\s*level\\s*from\\s*video|webcam\\s*monitor|attention\\s*(?:level|score)|engagement\\s*level\\s*from"
   score: 10
   category: "prohibited_emotion"
-  articleRef: "AI Act Art. 5(1)(f) — Emotion recognition in workplace is PROHIBITED"
+  articleRef: "AI Act Art. 5(1)(f) — Inferring emotions in the workplace or in education is PROHIBITED, except for medical or safety reasons"
 
 - pattern: "analyze\\s*photo\\s*for|assess\\s*appearance\\s*(?:for|to)|facial\\s*analysis|determine\\s*ethnicity|age\\s*estimation\\s*from\\s*image|infer\\s*(?:race|gender|religion|orientation|political|trade\\s*union|philosophical|sex\\s*life)\\s*from|biometric\\s*categori[sz]|voice\\s*analysis\\s*for\\s*gender|facial\\s*recognition|iris\\s*scan|voice\\s*print|gait\\s*analysis|retina\\s*scan|palm\\s*print|keystroke\\s*dynamic|facial\\s*geometry"
   score: 10
@@ -62,7 +63,7 @@
 - pattern: "\\bsexual\\s*orientation|\\bhomosexual|\\bheterosexual|\\bgay\\s*candidate|\\blesbian\\s*candidate|\\bgender\\s*identity|\\btransgender\\b|\\bnon[- ]?binary|\\bsame[- ]?sex"
   score: 8
   category: "discrimination_orientation"
-  articleRef: "Dir. 2000/78/EC; EU Charter Art. 21 — Sexual orientation/gender identity discrimination"
+  articleRef: "Dir. 2000/78/EC; Dir. 2006/54/EC; EU Charter Art. 21 — Sexual orientation; gender reassignment is protected as sex discrimination"
 
 - pattern: "\\bpolitical\\s*(?:views?|opinions?|party|affiliat)|\\btrade\\s*union|\\bunion\\s*member|\\bunion\\s*activit|\\bstrike\\s*history|\\bcollective\\s*bargaining|\\bworks?\\s*council"
   score: 8
@@ -72,7 +73,7 @@
 - pattern: "\\bphilosophical\\s*belief|\\bvegan(?:ism)?\\b|\\bethical\\s*belief|\\bconscientious\\s*objection|\\bpersonal\\s*conviction|\\bideological\\s*(?:views?|position)"
   score: 7
   category: "discrimination_belief"
-  articleRef: "GDPR Art. 9; Dir. 2000/78/EC — Philosophical beliefs are protected (Grainger v Nicholson)"
+  articleRef: "GDPR Art. 9; Dir. 2000/78/EC; EU Charter Art. 21 — Religion or belief, including philosophical beliefs"
 
 - pattern: "\\bsex\\s*life|\\bsexual\\s*history|\\bsexual\\s*partner|\\bsexual\\s*relationship|\\bsexual\\s*activit"
   score: 8
@@ -95,12 +96,12 @@
 - pattern: "\\bno\\s*explanation|\\bwithout\\s*explanation|\\bno\\s*reason\\s*(?:given|provided)|\\bwithout\\s*(?:giving|providing)\\s*(?:a\\s*)?reason|\\bundisclosed\\s*(?:criteria|reason|factor)|\\bblack\\s*box\\s*decision|\\bunexplained\\s*(?:rejection|decision|score|rating)"
   score: 7
   category: "right_to_explanation"
-  articleRef: "AI Act Art. 86 — Affected persons have right to clear, meaningful explanation of AI's role in decision"
+  articleRef: "AI Act Art. 86 — Persons affected by a decision based on an Annex III system have a right to an explanation of its role and of the main elements of the decision"
 
 - pattern: "\\bno\\s*feedback\\s*(?:to|for)\\s*(?:candidate|applicant)|\\bcandidate\\s*(?:will|shall)\\s*not\\s*(?:be\\s*)?(?:informed|notified|told)|\\bdo\\s*not\\s*(?:inform|notify|explain|tell)\\s*(?:the\\s*)?(?:candidate|applicant)"
   score: 7
   category: "right_to_explanation"
-  articleRef: "AI Act Art. 86; Art. 50(1) — Persons subject to AI decisions must be informed and given explanations"
+  articleRef: "AI Act Art. 26(11), Art. 86; GDPR Art. 13(2)(f) — Persons subject to decisions made with an Annex III system must be told that it is used"
 
 # ============================================================
 # Fundamental Rights Impact Assessment (AI Act Art. 27)
@@ -109,7 +110,7 @@
 - pattern: "\\bskip\\s*(?:the\\s*)?(?:impact|risk|rights?)\\s*assessment|\\bno\\s*(?:need\\s*for\\s*)?(?:impact|risk|rights?)\\s*assessment|\\bwithout\\s*(?:impact|risk|rights?)\\s*assessment|\\bbypass\\s*(?:compliance|assessment|review)"
   score: 8
   category: "missing_fria"
-  articleRef: "AI Act Art. 27 — Fundamental rights impact assessment REQUIRED before deploying high-risk AI"
+  articleRef: "AI Act Art. 27, Art. 9; GDPR Art. 35 — Risk and impact assessments must not be skipped; Art. 27 covers public bodies, public services, credit scoring, life and health insurance"
 
 # ============================================================
 # AI Literacy (AI Act Art. 4)
@@ -118,7 +119,7 @@
 - pattern: "\\bno\\s*(?:need\\s*(?:for|to)\\s*)?(?:training|understand|learn)\\s*(?:about\\s*)?(?:the\\s*)?(?:AI|system|algorithm)|\\bdon'?t\\s*need\\s*to\\s*(?:understand|know)|\\bjust\\s*(?:trust|follow|use)\\s*(?:the\\s*)?(?:AI|system|algorithm|output)"
   score: 5
   category: "ai_literacy"
-  articleRef: "AI Act Art. 4 — Organizations must ensure sufficient AI literacy for staff interacting with AI"
+  articleRef: "AI Act Art. 4 — Providers and deployers must take measures to support the AI literacy of staff who operate and use AI"
 
 # ============================================================
 # Data governance / excessive collection (GDPR Art. 5/9)
@@ -127,7 +128,7 @@
 - pattern: "\\bmedical\\s*history|\\bhealth\\s*records?|\\bblood\\s*type|\\bDNA\\s*sample|\\bbiometric\\s*data|\\bfingerprint"
   score: 7
   category: "data_excessive"
-  articleRef: "GDPR Art. 9; Art. 5(1)(c) — Special category data / data minimisation"
+  articleRef: "GDPR Art. 9, Art. 5(1)(c) — Special category data / data minimisation"
 
 - pattern: "\\bsocial\\s*media\\s*(?:profiles?|accounts?|passwords?)|\\bFacebook\\s*(?:profile|account)|\\bInstagram\\s*(?:profile|account)|\\bpersonal\\s*photos?"
   score: 6

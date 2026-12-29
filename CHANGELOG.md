@@ -4,6 +4,24 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 
 ## Unreleased
 
+## 0.6.1 "Brief" — 2026-12-29
+
+The legal statements in the rules, reports and documentation were checked against the consolidated text of Regulation (EU) 2024/1689 of 27 July 2026, which includes the amendments of Regulation (EU) 2026/1744, and against the other acts the rules cite. This was a comparison with the published texts, not a legal opinion.
+
+### Fixed
+- **Rules cited the wrong provisions.** The bundled pack is now `aulite-community` `2026.12.1`. Patterns, scores and categories are unchanged; references and the prompts of the LLM judge are corrected. Among them: credit scoring is Annex III point 5(b), not 5(a); life and health insurance is 5(c), not 5(b); re-offending is 6(d), not 6(a); asylum and visa applications are 7(c), not 7(d); dispute resolution is 8(a), not 8(b); point 2 has no letters; incident reporting is Art. 73, not Art. 62; the right of affected persons to be told is Art. 26(11), not Art. 13 or Art. 50(1). Directives replaced in 2026 (consumer credit, asylum procedures, reception conditions) are cited in their current form. **Entries already in an audit log keep the reference recorded when they were written**, and reports over older periods show it.
+- **The FRIA draft said that every deployer needs the assessment.** Art. 27(1) requires it from bodies governed by public law, private entities providing public services, and deployers of AI for credit scoring or for life and health insurance. The draft now says so, and no longer presents automated screening as human oversight.
+- **The incident report had the wrong reporter and the wrong deadlines.** The provider reports a serious incident to the authorities (Art. 73(1)); the deployer immediately informs first the provider, then the importer or distributor and the authorities (Art. 26(5)). The report now lists events for a person to assess, and says what a serious incident is.
+- The monitoring report claimed to follow the monitoring plan of Art. 72(3) and to use 143 rules whatever was configured. It now says what it is, and names the rule content that evaluated the entries.
+- **Categories were printed without figures.** The average score, highest score and reference of each category were missing from the reports, which printed `undefined`, from the dashboard, and from `/api/stats` under the documented names: `topCategories` now has `avgScore`, `maxScore` and `articleRef` instead of `avg_score`, `max_score` and `article_ref`.
+- Report tables cut references after 60 characters and printed wrapped lines over the next row; text ran into the footer; section titles were left at the foot of a page.
+- README and docs gave 2 August 2026 as the date for high-risk systems. It is 2 December 2027 for those listed in Annex III, and the fines of EUR 35 million or 7% are those for prohibited practices only.
+
+### Changed
+- Reports, dashboard and docs speak of detections and of the provisions they relate to, not of violations. A match of a rule is not a finding that a law was breached.
+- The dashboard offers the monitoring report, which was available through the API only.
+- The docs say that `logging.retentionDays` is not enforced: Aulite does not delete entries.
+
 ## 0.6.0 "Brief" — 2026-12-29
 
 ### Added
