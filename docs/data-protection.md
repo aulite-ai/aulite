@@ -21,6 +21,8 @@ or `AULITE_LOG_CONTENT=redacted`.
 
 A mode applies to entries written from then on. An unknown value or an unknown setting in the `logging` section stops startup, so that a typing error cannot turn into a full record. An empty environment variable counts as not set. `GET /health` and the dashboard show the mode in use, and the Art. 12 audit report states how many entries of the period hold text.
 
+In `redacted` mode a text that cannot be redacted within `analysis.checkTimeoutSeconds` is not kept: the entry says `[removed: could not be redacted in time]` and holds the facts.
+
 A streamed answer is recorded as the text it adds up to. If it holds more than text, such as calls of tools or several choices, it is recorded as JSON.
 
 ### What stays in every mode

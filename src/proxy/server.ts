@@ -11,7 +11,9 @@ import type { AuditEntry, AuditLog } from "../logging/audit-log.js";
 import { forwardRequest } from "./forwarder.js";
 import { parseRequest } from "./provider.js";
 import { forwardStreamingRequest } from "./stream.js";
-import { runPipeline } from "../analysis/pipeline.js";
+import { CHECKS_UNFINISHED, runPipeline } from "../analysis/pipeline.js";
+import { checkLimitMs, poolFor } from "../analysis/worker-pool.js";
+import { recordWithoutText } from "../logging/entry-content.js";
 import {
   readCertificate, certificateAt, subscriberStamp, deploymentKeyOf, signReportStatement, type CheckOptions,
 } from "../attestation/certificate.js";
@@ -51,16 +53,24 @@ const DATE_PARAM = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?Z?)?$/;
  * The checks of an answered request. The analysis after the answer covers the
  * request again, together with the response, so what the patterns found in the
  * request is in it already. The judge is asked anew each time and can say
- * something else, so both of its verdicts are kept.
+ * something else, so both of its verdicts are kept. If the second analysis did
+ * not finish, what only the first one found is kept as well. If only the first
+ * one did not, the entry says so: the request was forwarded like that.
  */
 function mergeChecks(pre: CheckResult[], post: CheckResult[]): CheckResult[] {
-  return [...pre.filter((c) => c.check !== "pii" && c.check !== "keywords"), ...post];
+  const kind = ({ check, details }: CheckResult): string => `${check} ${details.replace(/^((?:\[[^\]]*\] Matched|Found) )\d+/, "$1")}`;
+  const again = new Set(post.map(kind));
+  const complete = !post.some((c) => c.check === CHECKS_UNFINISHED);
+  const kept = pre.filter((c) => {
+    if (c.check === CHECKS_UNFINISHED) return complete;
+    return (c.check !== "pii" && c.check !== "keywords") || (!complete && !again.has(kind(c)));
+  });
+  return [...kept, ...post];
 }
 
-function resolveAction(pre: string, post: string): string {
-  if (post === "block") return "block";
-  if (pre === "warn" || post === "warn") return "warn";
-  return "pass";
+/** The action recorded for an answer that the client received: whatever was found in it, it was not blocked. */
+function actionAfterDelivery(pre: string, post: string): "warn" | "pass" {
+  return pre === "pass" && post === "pass" ? "pass" : "warn";
 }
 
 export function createServer(
@@ -90,15 +100,31 @@ export function createServer(
   }
   auditLog.setSubscriber((at) => subscriberStamp(certificateAt(certificate, at)));
 
-  function appendAuditError(requestBody: string) {
-    auditLog.append({
+  /**
+   * Redacting runs patterns over the text, which this thread must not wait for.
+   * An entry is written in any case, if need be without the text.
+   */
+  async function prepared(entry: AuditEntry): Promise<AuditEntry> {
+    if (logContent !== "redacted") return entry;
+    const interaction = {
+      requestBody: entry.requestBody,
+      responseBody: entry.responseBody,
+      checks: JSON.parse(entry.checksJson ?? "[]") as CheckResult[],
+    };
+    const { recorded, stopped } = await poolFor(config).run({ kind: "record", mode: logContent, interaction }, checkLimitMs(config));
+    if (!recorded) logger.error("A text could not be redacted and is not recorded", { stopped });
+    return { ...entry, recorded: recorded ?? recordWithoutText(interaction) };
+  }
+
+  async function appendAuditError(requestBody: string): Promise<void> {
+    auditLog.append(await prepared({
       requestBody,
       responseBody: null,
       provider: config.provider.default,
       model: null,
       actionTaken: "error",
       domains,
-    });
+    }));
   }
 
   /**
@@ -122,6 +148,7 @@ export function createServer(
           .map(({ flaggedContent: _quote, reasoning: _reasoning, ...facts }) => facts);
         auditLog.append({
           ...entry,
+          recorded: undefined,
           requestBody: "",
           responseBody: null,
           checksJson: JSON.stringify(checks),
@@ -157,7 +184,8 @@ export function createServer(
     return c.json({ error: { message: "Internal error", type: "internal_error" } }, 500);
   });
 
-  app.use("*", bodyLimit({ maxSize: 10 * 1024 * 1024 }));
+  const maxBodyMb = config.server.maxBodyMb ?? 10;
+  app.use("*", bodyLimit({ maxSize: maxBodyMb * 1024 * 1024 }));
 
   if (config.auth?.apiKeys?.length) {
     const validateKey = (key: string | undefined): boolean => {
@@ -237,6 +265,8 @@ export function createServer(
       unwrittenEntries: unwritten.length,
       logContent,
       contentRetentionDays: config.logging.contentRetentionDays ?? null,
+      checkTimeoutSeconds: checkLimitMs(config) / 1000,
+      maxBodyMb,
       auth: !!config.auth?.apiKeys?.length,
       rateLimit: config.rateLimit?.requestsPerMinute ?? null,
     });
@@ -259,7 +289,7 @@ export function createServer(
 
     const request = parseRequest(requestBody);
     if (!request) {
-      appendAuditError(requestBody);
+      await appendAuditError(requestBody);
       return c.json({ error: { message: "The request body must be a JSON object", type: "invalid_request_error" } }, 400);
     }
     const isStreaming = request.stream === true;
@@ -274,7 +304,7 @@ export function createServer(
         action: "block", checks: preAnalysis.checks.length,
       });
 
-      auditLog.append({
+      auditLog.append(await prepared({
         requestBody,
         responseBody: null,
         provider: config.provider.default,
@@ -284,7 +314,7 @@ export function createServer(
         actionTaken: "block",
         checksJson: JSON.stringify(preAnalysis.checks),
         domains,
-      });
+      }));
 
       return c.json({
         error: {
@@ -301,45 +331,45 @@ export function createServer(
       try {
         const { stream, provider, model, contentPromise } = await forwardStreamingRequest(requestBody, c.req.raw.headers, config);
 
-        contentPromise.then(async (responseText) => {
+        auditLog.expect(contentPromise.then(async (responseText) => {
           const postAnalysis = await runPipeline(requestBody, responseText, config).catch((err: unknown) => {
             logger.error("Could not analyse a streamed answer", { error: describeError(err) });
             return null;
           });
           if (!postAnalysis) {
-            recordDeliveredAnswer({
+            recordDeliveredAnswer(await prepared({
               requestBody, responseBody: responseText, provider, model,
               riskScore: preAnalysis.overallScore, riskLevel: preAnalysis.overallLevel, actionTaken: preAnalysis.action,
               checksJson: JSON.stringify(preAnalysis.checks), domains,
               metadata: JSON.stringify({ answerNotAnalysed: true }),
-            });
+            }));
             return;
           }
 
           const finalScore = Math.max(preAnalysis.overallScore, postAnalysis.overallScore);
           const finalChecks = mergeChecks(preAnalysis.checks, postAnalysis.checks);
           const finalLevel = scoreToLevel(finalScore);
-          const finalAction = resolveAction(preAnalysis.action, postAnalysis.action);
+          const finalAction = actionAfterDelivery(preAnalysis.action, postAnalysis.action);
 
-          recordDeliveredAnswer({
+          recordDeliveredAnswer(await prepared({
             requestBody, responseBody: responseText, provider, model,
             riskScore: finalScore, riskLevel: finalLevel, actionTaken: finalAction,
             checksJson: JSON.stringify(finalChecks), domains,
-          });
+          }));
 
           logRequest({
             method: "POST", path: "/v1/chat/completions", status: 200,
             elapsed: `${(performance.now() - startTime).toFixed(0)}ms`,
             score: finalScore, level: finalLevel, action: finalAction, checks: finalChecks.length,
           });
-        }).catch((err) => logger.error("Async audit failed", { error: describeError(err) }));
+        }).catch((err) => logger.error("Async audit failed", { error: describeError(err) })));
 
         return new Response(stream, {
           headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "keep-alive" },
         });
       } catch (err) {
         logger.error("Streaming proxy error", { error: describeError(err) });
-        appendAuditError(requestBody);
+        await appendAuditError(requestBody);
         return c.json({ error: { message: "Proxy error", type: "proxy_error" } }, 502);
       }
     }
@@ -351,13 +381,13 @@ export function createServer(
       const finalScore = Math.max(preAnalysis.overallScore, postAnalysis.overallScore);
       const finalChecks = mergeChecks(preAnalysis.checks, postAnalysis.checks);
       const finalLevel = scoreToLevel(finalScore);
-      const finalAction = resolveAction(preAnalysis.action, postAnalysis.action);
+      const finalAction = actionAfterDelivery(preAnalysis.action, postAnalysis.action);
 
-      auditLog.append({
+      auditLog.append(await prepared({
         requestBody, responseBody, provider, model,
         riskScore: finalScore, riskLevel: finalLevel, actionTaken: finalAction,
         checksJson: JSON.stringify(finalChecks), domains,
-      });
+      }));
 
       logRequest({
         method: "POST", path: "/v1/chat/completions", status: statusCode,
@@ -368,7 +398,7 @@ export function createServer(
       return c.body(responseBody, statusCode as 200, { "Content-Type": "application/json" });
     } catch (err) {
       logger.error("Proxy error", { error: describeError(err) });
-      appendAuditError(requestBody);
+      await appendAuditError(requestBody);
       return c.json({ error: { message: "Proxy error", type: "proxy_error" } }, 502);
     }
   });

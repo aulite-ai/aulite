@@ -21,6 +21,7 @@ OpenAI-compatible chat completions endpoint. Forwards requests to the configured
 - `400` — the request body is not a JSON object; it is recorded and not forwarded
 - `403` — blocked by compliance check (enforcing mode)
 - `401` — invalid or missing API key
+- `413` — the request body is larger than `server.maxBodyMb`; it is neither recorded nor forwarded
 - `429` — rate limit exceeded
 - `502` — upstream provider error
 - `503` — the audit log cannot be written, so nothing is forwarded
@@ -70,6 +71,8 @@ Returns system status.
   "unwrittenEntries": 0,
   "logContent": "full",
   "contentRetentionDays": null,
+  "checkTimeoutSeconds": 30,
+  "maxBodyMb": 10,
   "auth": true,
   "rateLimit": 60
 }

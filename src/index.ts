@@ -8,6 +8,7 @@ import { initDatabase } from "./logging/schema.js";
 import { AuditLog } from "./logging/audit-log.js";
 import { startContentRetention } from "./logging/entry-content.js";
 import { createServer } from "./proxy/server.js";
+import { poolFor } from "./analysis/worker-pool.js";
 import { loadRulePacks, resolveRulesDir } from "./rules/loader.js";
 import { getContentPack } from "./rules/content-pack.js";
 import { readCertificate, deploymentKeyOf } from "./attestation/certificate.js";
@@ -17,7 +18,10 @@ import { readVersionInfo } from "./version.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-function main(): void {
+/** `docker stop` waits ten seconds before it ends the process by force. */
+const SHUTDOWN_LIMIT_MS = 8_000;
+
+async function main(): Promise<void> {
   const config = loadConfig();
   const { version, codename } = readVersionInfo();
   const db = initDatabase(config.logging.database);
@@ -25,6 +29,7 @@ function main(): void {
   const app = createServer(config, auditLog, version);
 
   const { rules } = loadRulePacks(config.analysis.domains, config.analysis.rulesDir);
+  await poolFor(config).warmUp();
   const contentPack = getContentPack(resolveRulesDir(config.analysis.rulesDir));
   if (contentPack.status === "modified") {
     logger.warn("Rule content differs from its manifest", { problems: contentPack.problems.slice(0, 10) });
@@ -72,7 +77,7 @@ function main(): void {
     resolve(process.cwd(), "dashboard/dist/index.html"),
   ].some(existsSync);
 
-  serve({ fetch: app.fetch, port: config.server.port }, () => {
+  const server = serve({ fetch: app.fetch, port: config.server.port }, () => {
     printBanner({
       version,
       codename,
@@ -93,8 +98,19 @@ function main(): void {
     });
   });
 
-  const shutdown = () => {
+  let stopping = false;
+  const shutdown = async () => {
+    if (stopping) process.exit(1); // asked twice
+    stopping = true;
     logger.info("Shutting down...");
+    // Requests under way may finish, and an answer that a client has must get its entry.
+    const started = Date.now();
+    await Promise.race([
+      new Promise((resolve) => server.close(resolve)),
+      new Promise((resolve) => setTimeout(resolve, SHUTDOWN_LIMIT_MS)),
+    ]);
+    const missing = await auditLog.complete(SHUTDOWN_LIMIT_MS - (Date.now() - started));
+    if (missing > 0) logger.error("Stopped before all delivered answers were in the audit log", { missing });
     db.close();
     process.exit(0);
   };
@@ -103,4 +119,4 @@ function main(): void {
   process.on("SIGTERM", shutdown);
 }
 
-main();
+await main();

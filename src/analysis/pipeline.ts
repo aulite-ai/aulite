@@ -1,12 +1,18 @@
 import type { AuliteConfig } from "../config/types.js";
 import type { CheckResult, RiskResult } from "./types.js";
 import { scoreToLevel } from "./types.js";
-import { checkPii } from "./checks/pii.js";
-import { checkKeywords } from "./checks/keywords.js";
+import { PII_PATTERN_COUNT } from "./checks/pii.js";
 import { checkLlmJudge, JUDGE_UNUSABLE_CHECK, JUDGE_UNAVAILABLE_CHECK } from "./checks/llm-judge.js";
-import { readings } from "./text.js";
+import { checkLimitMs, poolFor, type Outcome } from "./worker-pool.js";
 import { loadRulePacks } from "../rules/loader.js";
+import type { CompiledRule } from "../rules/types.js";
 import { logger } from "../utils/logger.js";
+
+/**
+ * Check name recorded when the patterns were stopped before all of them had
+ * read the text. What they had found until then is recorded as usual.
+ */
+export const CHECKS_UNFINISHED = "checks-unfinished";
 
 export async function runPipeline(
   requestText: string,
@@ -18,10 +24,12 @@ export async function runPipeline(
 
   const { rules, prompt } = loadRulePacks(config.analysis.domains, config.analysis.rulesDir);
 
-  const texts = readings(requestText, responseText ?? "");
-  const piiResults = checkPii(texts);
-  const keywordResults = checkKeywords(texts, rules);
-  allChecks.push(...piiResults, ...keywordResults);
+  const outcome = await poolFor(config).run(
+    { kind: "check", requestText, responseText: responseText ?? "" },
+    checkLimitMs(config),
+  );
+  allChecks.push(...outcome.found);
+  if (outcome.stopped) allChecks.push(unfinished(outcome, rules, config));
 
   const level1MaxScore = Math.max(0, ...allChecks.map((c) => c.riskScore).filter(Number.isFinite));
   const shouldJudge = shouldTriggerLlmJudge(level1MaxScore, config);
@@ -74,6 +82,36 @@ export async function runPipeline(
     checks,
     action,
     timestamp: new Date().toISOString(),
+  };
+}
+
+/**
+ * The check that stands for the patterns which did not get to read the text.
+ *
+ * The text can cause this, so it never counts as clean: otherwise a text that
+ * is slow to read would be a way around every rule. In enforcing mode it is
+ * scored for blocking, in advisory mode for review.
+ */
+function unfinished({ patternsDone, stopped }: Outcome, rules: CompiledRule[], config: AuliteConfig): CheckResult {
+  const patterns = PII_PATTERN_COUNT + rules.length;
+  const { mode, thresholds } = config.analysis;
+  const enforcing = mode === "enforcing";
+  // Above the scale, a threshold says that nothing is to be blocked.
+  const threshold = Math.min(10, enforcing ? Math.max(thresholds.warn, thresholds.block) : thresholds.warn);
+  const riskScore = Number.isFinite(threshold) && threshold > 0 ? threshold : 0;
+
+  const seconds = checkLimitMs(config) / 1000;
+  const cause = stopped === "time" ? `did not finish within ${seconds} s` : "stopped with an error";
+  // Names the rule to look at, if it is the rule that is slow and not the text that is long.
+  const next = patternsDone < PII_PATTERN_COUNT ? "pii" : rules[patternsDone - PII_PATTERN_COUNT]?.rule.category;
+  logger.warn("The pattern checks did not finish", { cause, patternsDone, patterns, next });
+  return {
+    check: CHECKS_UNFINISHED,
+    riskScore,
+    riskLevel: scoreToLevel(riskScore),
+    details:
+      `The pattern checks ${cause}: ${patternsDone} of ${patterns} patterns had read the text. ` +
+      (enforcing ? "Scored for blocking, because the text was not checked completely." : "Flagged for review instead of being treated as clean."),
   };
 }
 

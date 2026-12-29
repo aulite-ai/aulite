@@ -6,6 +6,18 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 
 The bundled rules are now `aulite-community` `2026.12.5`.
 
+### Added
+- **A long text no longer holds up other requests.** The patterns for personal data and for the rules, and the redaction of the audit log, now run in threads of their own; one is always left to short texts. While a request of 9.5 MB was handled, other requests waited up to 0.12 seconds on our test machine, instead of 0.75 (1.5 with redaction).
+- **The checks have a time limit**, `analysis.checkTimeoutSeconds` (or `AULITE_CHECK_TIMEOUT_SECONDS`), 30 seconds by default. A text that was not checked completely by then is recorded with a `checks-unfinished` check and whatever was found; it is flagged in advisory mode and blocked in enforcing mode. Before, a custom rule with a badly written pattern could stop the proxy for minutes.
+- `server.maxBodyMb` (or `AULITE_MAX_BODY_MB`): the largest request that is accepted. It was fixed at 10 MB, which is still the default.
+- `/health` shows both limits.
+- The threads need about 40 MB more memory.
+
+### Changed
+- **In enforcing mode, an answer that scored for blocking was recorded as `block`, although the client had received it.** Aulite blocks requests, not answers. Such an entry now has the action `warn`, with the same score and findings. Entries already in the log keep what they recorded: a `block` entry that names a model is an answer that was delivered.
+- In `redacted` mode, a text that cannot be redacted within the time limit is not kept. The entry says so.
+- When the server is stopped, it waits up to 8 seconds for requests under way and for the entries of streamed answers. Before, a stop at the wrong moment could lose such an entry.
+
 ### Fixed
 - The rule for child sexual abuse material missed an age written with several spaces or over the end of a line, such as "12  year  old".
 

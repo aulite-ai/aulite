@@ -7,6 +7,9 @@
 server:
   port: 3000
   host: "0.0.0.0"
+  # Larger requests are refused with 413.
+  # Can also be set via: AULITE_MAX_BODY_MB=10
+  maxBodyMb: 10
 
 provider:
   # Which AI provider to proxy to: "anthropic" or "openai"
@@ -55,6 +58,11 @@ analysis:
   # Optional: custom rules directory
   # Can also be set via: AULITE_RULES_DIR=/path/to/rules
   # rulesDir: ./my-rules
+
+  # Time the patterns may take with one text. A text that is not checked
+  # completely by then is flagged, and blocked in enforcing mode.
+  # Can also be set via: AULITE_CHECK_TIMEOUT_SECONDS=30
+  checkTimeoutSeconds: 30
 
   # LLM Judge: secondary AI-powered analysis for deeper compliance checks
   llmJudge:

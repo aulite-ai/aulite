@@ -6,7 +6,7 @@ import type { CheckResult } from "../analysis/types.js";
 import { checkPii } from "../analysis/checks/pii.js";
 import { wellFormed } from "../analysis/text.js";
 import { LOG_CONTENT_MODES, type LogContentMode } from "../config/types.js";
-import { contentState, recordContent, type StoredContent } from "./entry-content.js";
+import { contentState, recordContent, type RecordedContent } from "./entry-content.js";
 
 export interface AuditEntry {
   requestBody: string;
@@ -24,6 +24,11 @@ export interface AuditEntry {
   contentPack?: string;
   /** Subscriber certificate the entry is recorded under; defaults to the one set via setSubscriber(). */
   subscriber?: string | null;
+  /**
+   * What `recordContent` gives for this entry, where it was computed before:
+   * redacting a long text takes too long for the thread that serves requests.
+   */
+  recorded?: RecordedContent;
 }
 
 /**
@@ -299,6 +304,24 @@ export class AuditLog {
     });
   }
 
+  /** Entries on their way, for answers that the clients already have. */
+  private readonly expected = new Set<Promise<void>>();
+
+  /** Announce that an entry is on its way, so that `complete` waits for it. */
+  expect(entry: Promise<void>): void {
+    this.expected.add(entry);
+    void entry.finally(() => this.expected.delete(entry));
+  }
+
+  /** Wait until every announced entry is written, for at most `limitMs`. Returns how many are not. */
+  async complete(limitMs: number): Promise<number> {
+    let timer: NodeJS.Timeout | undefined;
+    const limit = new Promise((resolve) => { timer = setTimeout(resolve, limitMs); });
+    await Promise.race([Promise.all(this.expected), limit]);
+    clearTimeout(timer);
+    return this.expected.size;
+  }
+
   append(entry: AuditEntry): string {
     const id = uuidv4();
     const sequence = this.lastSequence + 1;
@@ -312,14 +335,17 @@ export class AuditLog {
         ? entry.subscriber
         : typeof this.subscriber === "function" ? this.subscriber(now) : this.subscriber;
 
-    // SQLite stores UTF-8, which has no form for half a surrogate pair. JSON can
-    // carry one, and hashing it would hash something other than what is stored.
+    // See `recordContent`: what cannot be stored as UTF-8 is not hashed either.
     const text = (value: string | null | undefined): string | null => (value == null ? null : wellFormed(value));
 
-    const checks = JSON.parse(entry.checksJson ?? "[]") as CheckResult[];
-    const { checksJson, ...content }: StoredContent & { checksJson: string } = recordContent(
-      this.contentMode, wellFormed(entry.requestBody), text(entry.responseBody), checks,
-    );
+    if (entry.recorded && entry.recorded.contentMode !== this.contentMode) {
+      throw new Error("The text of an audit entry was prepared for another content mode");
+    }
+    const content = entry.recorded ?? recordContent(this.contentMode, {
+      requestBody: entry.requestBody,
+      responseBody: entry.responseBody,
+      checks: JSON.parse(entry.checksJson ?? "[]") as CheckResult[],
+    });
 
     // The row exactly as it will be stored: what is hashed is what is written.
     const row = {
@@ -328,14 +354,12 @@ export class AuditLog {
       timestamp,
       prevHash,
       ...content,
-      contentMode: this.contentMode,
       contentErasedAt: null,
       provider: entry.provider,
       model: recordedModel(entry.model),
       riskScore: entry.riskScore ?? 0,
       riskLevel: entry.riskLevel ?? "none",
       actionTaken: entry.actionTaken ?? "pass",
-      checksJson,
       domains: domainsJson,
       clientId: text(entry.clientId),
       metadata: text(entry.metadata),

@@ -10,6 +10,7 @@ Create `aulite.config.yml` in the working directory, or run `aulite init` to gen
 server:
   port: 3000
   host: "0.0.0.0"
+  maxBodyMb: 10           # larger requests are refused with 413
 
 provider:
   default: anthropic
@@ -25,6 +26,7 @@ analysis:
   domains:
     - hr
     - finance
+  checkTimeoutSeconds: 30 # time the patterns may take with one text
   llmJudge:
     enabled: false
     model: claude-sonnet-4-6
@@ -63,6 +65,8 @@ How much text the log keeps, and for how long, is described in [Text and Persona
 | `AZURE_OPENAI_DEPLOYMENT` | Azure deployment name | `gpt-4` |
 | `AULITE_PORT` | Server port | `3000` |
 | `AULITE_HOST` | Server host | `0.0.0.0` |
+| `AULITE_MAX_BODY_MB` | Largest request body in megabytes, up to 200 | `10` |
+| `AULITE_CHECK_TIMEOUT_SECONDS` | Time the patterns may take with one text, up to 600 | `30` |
 | `AULITE_DOMAINS` | Comma-separated compliance domains | `hr` |
 | `AULITE_API_KEYS` | Comma-separated proxy API keys | — (auth disabled) |
 | `AULITE_RATE_LIMIT` | Max requests per minute | — (unlimited) |
@@ -85,6 +89,8 @@ How much text the log keeps, and for how long, is described in [Text and Persona
 
 **Enforcing** — requests with risk score >= `block` threshold are rejected with HTTP 403 before reaching the AI provider. Use after tuning thresholds.
 
+Only requests are blocked. An answer is checked after the provider has sent it and is always delivered: an answer that scores at or above `block` is recorded with its score and the action `warn`.
+
 ## Thresholds
 
 | Score | Risk Level | Default Action |
@@ -95,6 +101,14 @@ How much text the log keeps, and for how long, is described in [Text and Persona
 | 7-8 | High | Warn / Block (enforcing) |
 | 9-10 | Critical | Warn / Block (enforcing) |
 
+## Long Texts and Slow Rules
+
+The patterns for personal data and for the rules run in threads of their own, two to four depending on the processor. Other requests are served meanwhile, and one thread is always left to texts under 50,000 characters.
+
+`checkTimeoutSeconds` limits how long the patterns may take with one text, including the time it waits for a free thread. A text of 10 MB usually takes one to two seconds. A rule of your own can take far longer if it [repeats a repetition](domains.md#adding-custom-rules).
+
+**A text that was not checked completely does not count as clean.** When the time is over, the thread is stopped, and the audit entry records a `checks-unfinished` check together with everything found until then. In enforcing mode the request is scored at the `block` threshold, in advisory mode at `warn`. The server log names the rule that was running.
+
 ## LLM Judge
 
 The LLM Judge is a secondary analysis layer that uses Claude to semantically evaluate requests for compliance risks that keyword matching might miss.
@@ -102,6 +116,7 @@ The LLM Judge is a secondary analysis layer that uses Claude to semantically eva
 - Triggers automatically when Level 1 (keywords + PII) flags something
 - Random sampling at `sampleRate` for clean requests
 - Adds 200-500ms latency when triggered (async in streaming mode); the judge is given 15 s, after which the request goes on without it
+- Reads the first 4,000 characters: the request body as it was sent, then the answer. After a long system prompt it may not get to see the user's message; the patterns read everything
 - Requires `ANTHROPIC_API_KEY`
 - Cost: ~$0.003 per evaluation
 

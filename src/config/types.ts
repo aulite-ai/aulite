@@ -19,6 +19,8 @@ export interface AuliteConfig {
   server: {
     port: number;
     host: string;
+    /** Largest request body that is accepted, in megabytes. Default: 10. */
+    maxBodyMb?: number;
   };
   provider: {
     default: "openai" | "anthropic" | "azure";
@@ -30,6 +32,8 @@ export interface AuliteConfig {
     mode: "advisory" | "enforcing";
     domains: string[];
     rulesDir?: string;
+    /** How long the pattern checks may take with one text, waiting included. Default: 30. */
+    checkTimeoutSeconds?: number;
     llmJudge: {
       enabled: boolean;
       model: string;
@@ -78,6 +82,7 @@ export const DEFAULT_CONFIG: AuliteConfig = {
   server: {
     port: 3000,
     host: "0.0.0.0",
+    maxBodyMb: 10,
   },
   provider: {
     default: "anthropic",
@@ -85,6 +90,7 @@ export const DEFAULT_CONFIG: AuliteConfig = {
   analysis: {
     mode: "advisory",
     domains: ["hr"],
+    checkTimeoutSeconds: 30,
     llmJudge: {
       enabled: false,
       model: "claude-sonnet-4-6",

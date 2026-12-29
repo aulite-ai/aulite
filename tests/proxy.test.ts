@@ -49,6 +49,17 @@ describe("Proxy Server", () => {
     expect(body.version).toBeDefined();
     expect(body.auditEntries).toBe(0);
     expect(body.domains).toEqual(["hr"]);
+    expect(body).toMatchObject({ checkTimeoutSeconds: 30, maxBodyMb: 10 });
+  });
+
+  it("refuses a body over the configured size", async () => {
+    const app = createServer(createTestConfig({ server: { port: 3000, host: "0.0.0.0", maxBodyMb: 0.001 } }), auditLog);
+    const body = JSON.stringify({ model: "gpt-4", messages: [{ role: "user", content: "x".repeat(2000) }] });
+    const res = await app.request("/v1/chat/completions", {
+      method: "POST", headers: { "Content-Type": "application/json", "Content-Length": String(body.length) }, body,
+    });
+    expect(res.status).toBe(413);
+    expect((await (await app.request("/health")).json()).maxBodyMb).toBe(0.001);
   });
 
   it("responds to verify endpoint", async () => {

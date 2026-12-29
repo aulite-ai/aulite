@@ -5,6 +5,11 @@ export interface KeywordRule {
   articleRef: string;
 }
 
+export interface CompiledRule {
+  regex: RegExp;
+  rule: KeywordRule;
+}
+
 export interface LoadedRulePack {
   domain: string;
   rules: KeywordRule[];
