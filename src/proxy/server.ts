@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { serveStatic } from "@hono/node-server/serve-static";
@@ -9,14 +9,16 @@ import { timingSafeEqual, createHash } from "node:crypto";
 import type { AuliteConfig } from "../config/types.js";
 import type { AuditEntry, AuditLog } from "../logging/audit-log.js";
 import { forwardRequest } from "./forwarder.js";
-import { parseRequest } from "./provider.js";
-import { forwardStreamingRequest } from "./stream.js";
-import { runPipeline } from "../analysis/pipeline.js";
+import { parseRequest, routeOf, type Route } from "./provider.js";
+import { forwardStreamingRequest, type StreamForwardResult } from "./stream.js";
+import { CHECKS_UNFINISHED, runPipeline } from "../analysis/pipeline.js";
+import { checkLimitMs, poolFor } from "../analysis/worker-pool.js";
+import { recordWithoutText } from "../logging/entry-content.js";
 import {
   readCertificate, certificateAt, subscriberStamp, deploymentKeyOf, signReportStatement, type CheckOptions,
 } from "../attestation/certificate.js";
 import { loadSigningKey, DEFAULT_KEY_PATH } from "../logging/anchor.js";
-import { describeCheck, scoreToLevel, type CheckResult } from "../analysis/types.js";
+import { describeCheck, scoreToLevel, type CheckResult, type RiskResult } from "../analysis/types.js";
 import { loadRulePacks, resolveRulesDir } from "../rules/loader.js";
 import { getContentPack, contentPackStamp } from "../rules/content-pack.js";
 import { getFullStats, type DateRange } from "../reporting/stats.js";
@@ -49,18 +51,22 @@ const DATE_PARAM = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?Z?)?$/;
 
 /**
  * The checks of an answered request. The analysis after the answer covers the
- * request again, together with the response, so what the patterns found in the
- * request is in it already. The judge is asked anew each time and can say
- * something else, so both of its verdicts are kept.
+ * request again, together with the response, so most of what the patterns found
+ * in the request is in it already. What is not stays: an answer can take away
+ * the context that a pattern asks for, and a second analysis can be cut short.
+ * The judge is asked anew each time, so both of its verdicts are kept.
  */
 function mergeChecks(pre: CheckResult[], post: CheckResult[]): CheckResult[] {
-  return [...pre.filter((c) => c.check !== "pii" && c.check !== "keywords"), ...post];
+  const byPattern = ({ check }: CheckResult): boolean => ["pii", "keywords", CHECKS_UNFINISHED].includes(check);
+  const kind = ({ check, riskScore, details }: CheckResult): string =>
+    check === CHECKS_UNFINISHED ? check : `${check} ${riskScore} ${details.replace(/^((?:\[[^\]]*\] Matched|Found) )\d+/, "$1")}`;
+  const again = new Set(post.filter(byPattern).map(kind));
+  return [...pre.filter((c) => !byPattern(c) || !again.has(kind(c))), ...post];
 }
 
-function resolveAction(pre: string, post: string): string {
-  if (post === "block") return "block";
-  if (pre === "warn" || post === "warn") return "warn";
-  return "pass";
+/** The action recorded for an answer that the client received: whatever was found in it, it was not blocked. */
+function actionAfterDelivery(pre: string, post: string): "warn" | "pass" {
+  return pre === "pass" && post === "pass" ? "pass" : "warn";
 }
 
 export function createServer(
@@ -90,65 +96,39 @@ export function createServer(
   }
   auditLog.setSubscriber((at) => subscriberStamp(certificateAt(certificate, at)));
 
-  function appendAuditError(requestBody: string) {
-    auditLog.append({
-      requestBody,
-      responseBody: null,
-      provider: config.provider.default,
-      model: null,
-      actionTaken: "error",
-      domains,
-    });
-  }
-
   /**
-   * Entries of streamed answers that could not be written when the answer was
-   * complete. The client has the answer then, so the entry must not be lost: no
-   * further request is forwarded until these are in the log.
+   * Redacting runs patterns over the text, which this thread must not wait for.
+   * An entry is written in any case, if need be without the text.
    */
-  const unwritten: AuditEntry[] = [];
-
-  function writeUnwritten(): void {
-    while (unwritten.length > 0) {
-      const entry = unwritten[0];
-      try {
-        auditLog.append(entry);
-      } catch (err) {
-        const code = String((err as { code?: unknown }).code);
-        if (code.startsWith("SQLITE_") && code !== "SQLITE_TOOBIG") throw err;
-        // The database is there and it is this entry that cannot be written. Its facts can.
-        logger.error("Could not write the text of a delivered answer to the audit log", { error: describeError(err) });
-        const checks = (JSON.parse(entry.checksJson ?? "[]") as CheckResult[])
-          .map(({ flaggedContent: _quote, reasoning: _reasoning, ...facts }) => facts);
-        auditLog.append({
-          ...entry,
-          requestBody: "",
-          responseBody: null,
-          checksJson: JSON.stringify(checks),
-          metadata: JSON.stringify({ ...JSON.parse(entry.metadata ?? "{}"), textNotWritten: true }),
-        });
-      }
-      unwritten.shift();
-    }
+  async function prepared(entry: AuditEntry): Promise<AuditEntry> {
+    if (logContent !== "redacted") return entry;
+    const interaction = {
+      requestBody: entry.requestBody,
+      responseBody: entry.responseBody,
+      checks: JSON.parse(entry.checksJson ?? "[]") as CheckResult[],
+    };
+    const { recorded, stopped } = await poolFor(config).run({ kind: "record", mode: logContent, interaction }, checkLimitMs(config));
+    if (!recorded) logger.error("A text could not be redacted and is not recorded", { stopped });
+    return { ...entry, recorded: recorded ?? recordWithoutText(interaction) };
   }
 
-  function recordDeliveredAnswer(entry: AuditEntry): void {
-    if (unwritten.length === 0) {
-      try {
-        auditLog.append(entry);
-        return;
-      } catch {
-        // Tried again below, and before the next request.
-      }
-    }
-    unwritten.push({ ...entry, metadata: JSON.stringify({ ...JSON.parse(entry.metadata ?? "{}"), answeredAt: new Date().toISOString() }) });
-    try {
-      writeUnwritten();
-    } catch (err) {
-      logger.error("The audit log cannot be written. No request is forwarded until it can.", {
-        error: describeError(err), unwrittenEntries: unwritten.length,
-      });
-    }
+  /** The same without waiting, for an entry that cannot wait: in redacted mode its text is left out. */
+  function preparedNow(entry: AuditEntry): AuditEntry {
+    if (logContent !== "redacted") return entry;
+    const { requestBody, responseBody } = entry;
+    return { ...entry, recorded: recordWithoutText({ requestBody, responseBody, checks: JSON.parse(entry.checksJson ?? "[]") }) };
+  }
+
+  /** Nothing is forwarded while its entry could not be written, or when the server is about to stop. */
+  function refusal(c: Context): Response | null {
+    const reason = auditLog.requests.refusal();
+    if (reason === null) return null;
+    if (reason === "stopping") c.header("Connection", "close");
+    return c.json({
+      error: reason === "stopping"
+        ? { message: "The proxy is stopping; no request is forwarded", type: "server_stopping" }
+        : { message: "The audit log cannot be written; no request is forwarded", type: "audit_unavailable" },
+    }, 503);
   }
 
   app.onError((err, c) => {
@@ -157,7 +137,8 @@ export function createServer(
     return c.json({ error: { message: "Internal error", type: "internal_error" } }, 500);
   });
 
-  app.use("*", bodyLimit({ maxSize: 10 * 1024 * 1024 }));
+  const maxBodyMb = config.server.maxBodyMb ?? 10;
+  app.use("*", bodyLimit({ maxSize: maxBodyMb * 1024 * 1024 }));
 
   if (config.auth?.apiKeys?.length) {
     const validateKey = (key: string | undefined): boolean => {
@@ -234,9 +215,11 @@ export function createServer(
       // The status only: this endpoint needs no key, and the name of the organisation is not public.
       subscriberCertificate: certificateAt(certificate, new Date()).status,
       auditEntries: stats.total,
-      unwrittenEntries: unwritten.length,
+      unwrittenEntries: auditLog.requests.unwrittenEntries,
       logContent,
       contentRetentionDays: config.logging.contentRetentionDays ?? null,
+      checkTimeoutSeconds: checkLimitMs(config) / 1000,
+      maxBodyMb,
       auth: !!config.auth?.apiKeys?.length,
       rateLimit: config.rateLimit?.requestsPerMinute ?? null,
     });
@@ -251,124 +234,110 @@ export function createServer(
     const startTime = performance.now();
     const requestBody = await c.req.text();
 
-    try {
-      writeUnwritten();
-    } catch {
-      return c.json({ error: { message: "The audit log cannot be written; no request is forwarded", type: "audit_unavailable" } }, 503);
-    }
+    const refused = refusal(c);
+    if (refused) return refused;
 
     const request = parseRequest(requestBody);
     if (!request) {
-      appendAuditError(requestBody);
-      return c.json({ error: { message: "The request body must be a JSON object", type: "invalid_request_error" } }, 400);
-    }
-    const isStreaming = request.stream === true;
-
-    const preAnalysis = await runPipeline(requestBody, null, config);
-
-    if (preAnalysis.action === "block") {
-      logRequest({
-        method: "POST", path: "/v1/chat/completions", status: 403,
-        elapsed: `${(performance.now() - startTime).toFixed(0)}ms`,
-        score: preAnalysis.overallScore, level: preAnalysis.overallLevel,
-        action: "block", checks: preAnalysis.checks.length,
-      });
-
-      auditLog.append({
+      auditLog.append(await prepared({
         requestBody,
         responseBody: null,
         provider: config.provider.default,
         model: null,
-        riskScore: preAnalysis.overallScore,
-        riskLevel: preAnalysis.overallLevel,
-        actionTaken: "block",
-        checksJson: JSON.stringify(preAnalysis.checks),
+        actionTaken: "error",
         domains,
-      });
-
-      return c.json({
-        error: {
-          message: "Request blocked by Aulite compliance proxy",
-          type: "compliance_violation",
-          details: preAnalysis.checks.map((ch) => ({
-            check: ch.check, score: ch.riskScore, details: describeCheck(ch), articleRef: ch.articleRef,
-          })),
-        },
-      }, 403);
+      }));
+      return c.json({ error: { message: "The request body must be a JSON object", type: "invalid_request_error" } }, 400);
     }
 
-    if (isStreaming) {
-      try {
-        const { stream, provider, model, contentPromise } = await forwardStreamingRequest(requestBody, c.req.raw.headers, config);
-
-        contentPromise.then(async (responseText) => {
-          const postAnalysis = await runPipeline(requestBody, responseText, config).catch((err: unknown) => {
-            logger.error("Could not analyse a streamed answer", { error: describeError(err) });
-            return null;
-          });
-          if (!postAnalysis) {
-            recordDeliveredAnswer({
-              requestBody, responseBody: responseText, provider, model,
-              riskScore: preAnalysis.overallScore, riskLevel: preAnalysis.overallLevel, actionTaken: preAnalysis.action,
-              checksJson: JSON.stringify(preAnalysis.checks), domains,
-              metadata: JSON.stringify({ answerNotAnalysed: true }),
-            });
-            return;
-          }
-
-          const finalScore = Math.max(preAnalysis.overallScore, postAnalysis.overallScore);
-          const finalChecks = mergeChecks(preAnalysis.checks, postAnalysis.checks);
-          const finalLevel = scoreToLevel(finalScore);
-          const finalAction = resolveAction(preAnalysis.action, postAnalysis.action);
-
-          recordDeliveredAnswer({
-            requestBody, responseBody: responseText, provider, model,
-            riskScore: finalScore, riskLevel: finalLevel, actionTaken: finalAction,
-            checksJson: JSON.stringify(finalChecks), domains,
-          });
-
-          logRequest({
-            method: "POST", path: "/v1/chat/completions", status: 200,
-            elapsed: `${(performance.now() - startTime).toFixed(0)}ms`,
-            score: finalScore, level: finalLevel, action: finalAction, checks: finalChecks.length,
-          });
-        }).catch((err) => logger.error("Async audit failed", { error: describeError(err) }));
-
-        return new Response(stream, {
-          headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "keep-alive" },
-        });
-      } catch (err) {
-        logger.error("Streaming proxy error", { error: describeError(err) });
-        appendAuditError(requestBody);
-        return c.json({ error: { message: "Proxy error", type: "proxy_error" } }, 502);
-      }
-    }
+    // What is known of this request so far. Whatever happens from here on, it gets an entry.
+    let first: RiskResult | null = null;
+    let sentTo: Route = { provider: config.provider.default, model: null };
+    let streamed: StreamForwardResult | null = null;
+    const entrySoFar = (metadata?: object): AuditEntry => {
+      const responseBody = streamed?.contentSoFar() ?? null;
+      return {
+        requestBody, responseBody, ...sentTo,
+        riskScore: first?.overallScore, riskLevel: first?.overallLevel,
+        actionTaken: responseBody === null ? "error" : first?.action,
+        checksJson: JSON.stringify(first?.checks ?? []), domains,
+        ...(metadata ? { metadata: JSON.stringify(metadata) } : {}),
+      };
+    };
+    const open = auditLog.requests.start(() => {
+      // Nothing may reach the client that the entry does not have.
+      streamed?.cut();
+      return preparedNow(entrySoFar({ cutShortByStop: true }));
+    });
+    const log = (status: number, score: number, level: string, action: string, checks: number): void => logRequest({
+      method: "POST", path: "/v1/chat/completions", status, score, level, action, checks,
+      elapsed: `${(performance.now() - startTime).toFixed(0)}ms`,
+    });
 
     try {
-      const { responseBody, statusCode, provider, model } = await forwardRequest(requestBody, c.req.raw.headers, config);
-      const postAnalysis = await runPipeline(requestBody, responseBody, config);
+      const preAnalysis = first = await runPipeline(requestBody, null, config);
 
-      const finalScore = Math.max(preAnalysis.overallScore, postAnalysis.overallScore);
-      const finalChecks = mergeChecks(preAnalysis.checks, postAnalysis.checks);
-      const finalLevel = scoreToLevel(finalScore);
-      const finalAction = resolveAction(preAnalysis.action, postAnalysis.action);
+      if (preAnalysis.action === "block") {
+        log(403, preAnalysis.overallScore, preAnalysis.overallLevel, "block", preAnalysis.checks.length);
+        open.record(await prepared({ ...entrySoFar(), actionTaken: "block" }));
+        return c.json({
+          error: {
+            message: "Request blocked by Aulite compliance proxy",
+            type: "compliance_violation",
+            details: preAnalysis.checks.map((ch) => ({
+              check: ch.check, score: ch.riskScore, details: describeCheck(ch), articleRef: ch.articleRef,
+            })),
+          },
+        }, 403);
+      }
 
-      auditLog.append({
-        requestBody, responseBody, provider, model,
-        riskScore: finalScore, riskLevel: finalLevel, actionTaken: finalAction,
-        checksJson: JSON.stringify(finalChecks), domains,
+      // The checks took time: the server may have been told to stop, or the log have failed.
+      const refusedNow = refusal(c);
+      if (refusedNow) {
+        open.record(await prepared(entrySoFar({ notForwarded: true })));
+        return refusedNow;
+      }
+
+      /** Record an answer with what both analyses found. */
+      const complete = async (responseBody: string, status: number, write: (entry: AuditEntry) => void): Promise<void> => {
+        const post = await runPipeline(requestBody, responseBody, config);
+        const riskScore = Math.max(preAnalysis.overallScore, post.overallScore);
+        const riskLevel = scoreToLevel(riskScore);
+        const actionTaken = actionAfterDelivery(preAnalysis.action, post.action);
+        const checks = mergeChecks(preAnalysis.checks, post.checks);
+        write(await prepared({
+          requestBody, responseBody, ...sentTo, riskScore, riskLevel, actionTaken,
+          checksJson: JSON.stringify(checks), domains,
+          // A request with this score would have been blocked, so the entry is listed with the incidents.
+          ...(post.action === "block" ? { metadata: JSON.stringify({ scoredForBlocking: true }) } : {}),
+        }));
+        log(status, riskScore, riskLevel, actionTaken, checks.length);
+      };
+
+      sentTo = routeOf(request, config);
+      if (request.stream !== true) {
+        const { responseBody, statusCode } = await forwardRequest(requestBody, c.req.raw.headers, config);
+        // Written before the answer is delivered: if this fails, so does the request.
+        await complete(responseBody, statusCode, open.write);
+        return c.body(responseBody, statusCode as 200, { "Content-Type": "application/json" });
+      }
+
+      const answer = await forwardStreamingRequest(requestBody, c.req.raw.headers, config);
+      if (!open.pending()) {
+        answer.cut();
+        throw new Error("The proxy has stopped");
+      }
+      streamed = answer;
+      answer.contentPromise.then((text) => complete(text, 200, open.record)).catch((err) => {
+        logger.error("Could not analyse a streamed answer", { error: describeError(err) });
+        open.record(preparedNow(entrySoFar({ answerNotAnalysed: true })));
       });
-
-      logRequest({
-        method: "POST", path: "/v1/chat/completions", status: statusCode,
-        elapsed: `${(performance.now() - startTime).toFixed(0)}ms`,
-        score: finalScore, level: finalLevel, action: finalAction, checks: finalChecks.length,
+      return new Response(answer.stream, {
+        headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "keep-alive" },
       });
-
-      return c.body(responseBody, statusCode as 200, { "Content-Type": "application/json" });
     } catch (err) {
       logger.error("Proxy error", { error: describeError(err) });
-      appendAuditError(requestBody);
+      open.record(await prepared(entrySoFar()));
       return c.json({ error: { message: "Proxy error", type: "proxy_error" } }, 502);
     }
   });

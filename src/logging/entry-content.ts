@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type Database from "better-sqlite3";
 import { checkPii, redactPii } from "../analysis/checks/pii.js";
-import { readings, resolveEscapes } from "../analysis/text.js";
+import { readings, resolveEscapes, wellFormed } from "../analysis/text.js";
 import type { CheckResult } from "../analysis/types.js";
 import type { LogContentMode } from "../config/types.js";
 import { describeError } from "../utils/errors.js";
@@ -60,23 +60,53 @@ function splitChecks(checks: CheckResult[], mode: LogContentMode): { facts: stri
   return { facts: JSON.stringify(facts), texts: texts.some((t) => t !== null) ? JSON.stringify(texts) : null };
 }
 
-/** What an entry stores of an interaction in the given mode. */
-export function recordContent(
-  mode: LogContentMode,
-  requestBody: string,
-  responseBody: string | null,
-  checks: CheckResult[],
-): StoredContent & { checksJson: string } {
-  const { facts, texts } = splitChecks(checks, mode);
-  if (mode === "none") return { ...NO_TEXT, contentSalt: null, contentDigest: null, checksJson: facts };
+/** An interaction, with everything an entry can keep of its text. */
+export interface Interaction {
+  requestBody: string;
+  responseBody: string | null;
+  checks: CheckResult[];
+}
 
-  const content: EntryContent = {
-    requestBody: mode === "redacted" ? redactedOrRemoved(requestBody) : requestBody,
-    responseBody: mode === "redacted" && responseBody !== null ? redactedOrRemoved(responseBody) : responseBody,
+/** What an entry keeps of an interaction, ready to be written. */
+export interface RecordedContent extends StoredContent {
+  contentMode: LogContentMode;
+  checksJson: string;
+}
+
+/**
+ * What an entry stores of an interaction in the given mode. SQLite stores
+ * UTF-8, which has no form for half a surrogate pair. JSON can carry one, and
+ * hashing it would hash something other than what is stored.
+ */
+export function recordContent(mode: LogContentMode, { requestBody, responseBody, checks }: Interaction): RecordedContent {
+  const { facts, texts } = splitChecks(checks, mode);
+  const body = (text: string): string => (mode === "redacted" ? redactedOrRemoved(wellFormed(text)) : wellFormed(text));
+  return sealed(mode, facts, mode === "none" ? NO_TEXT : {
+    requestBody: body(requestBody),
+    responseBody: responseBody === null ? null : body(responseBody),
     checkTexts: texts,
+  });
+}
+
+/** What an entry stores when the text could not be redacted in time: that it is missing, and why. */
+export function recordWithoutText({ responseBody, checks }: Interaction): RecordedContent {
+  const removed = "[removed: could not be redacted in time]";
+  return sealed("redacted", splitChecks(checks, "none").facts, {
+    requestBody: removed,
+    responseBody: responseBody === null ? null : removed,
+    checkTexts: null,
+  });
+}
+
+function sealed(contentMode: LogContentMode, checksJson: string, content: EntryContent): RecordedContent {
+  const contentSalt = contentMode === "none" ? null : randomBytes(32).toString("hex");
+  return {
+    ...content,
+    contentMode,
+    contentSalt,
+    contentDigest: contentSalt === null ? null : contentDigest(contentSalt, content),
+    checksJson,
   };
-  const contentSalt = randomBytes(32).toString("hex");
-  return { ...content, contentSalt, contentDigest: contentDigest(contentSalt, content), checksJson: facts };
 }
 
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;

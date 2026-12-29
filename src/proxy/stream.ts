@@ -9,6 +9,10 @@ export interface StreamForwardResult {
   provider: string;
   model: string | null;
   contentPromise: Promise<string>;
+  /** The answer as far as it has arrived. */
+  contentSoFar: () => string;
+  /** End the answer here: nothing more reaches the client. */
+  cut: () => void;
 }
 
 /**
@@ -58,8 +62,13 @@ export async function forwardStreamingRequest(
   let messageId = `chatcmpl-${Date.now()}`;
   const reader = response.body.getReader();
 
+  let cut = (): void => {};
   const transformedStream = new ReadableStream<Uint8Array>({
     async start(controller) {
+      cut = () => {
+        controller.error(new Error("The proxy has stopped"));
+        reader.cancel().catch(() => {});
+      };
       const parser = new SseParser();
       const read = (events: SseEvent[]): void => {
         for (const event of events) {
@@ -103,6 +112,8 @@ export async function forwardStreamingRequest(
     provider: upstream.provider,
     model: upstream.model,
     contentPromise,
+    contentSoFar: () => answer.toString(),
+    cut: () => cut(),
   };
 }
 

@@ -5,24 +5,25 @@
 1. Client sends OpenAI-format request to `/v1/chat/completions`
 2. **Auth check** — validates API key (if configured)
 3. **Rate limit check** — sliding window per client key
-4. **Pre-analysis** — PII detection + keyword matching (<2ms)
+4. **Pre-analysis** — PII detection + keyword matching, in a thread of its own (<2ms for a message of ordinary length)
 5. If score >= block threshold (enforcing mode) → return 403
 6. **Provider routing** — auto-detect provider from model name
 7. **Forward** to upstream AI provider (with format conversion if Anthropic)
-8. **Post-analysis** — analyze full request + response
+8. **Post-analysis** — analyze full request + response. An answer is recorded, never blocked
 9. **Audit log** — write to SQLite with hash chain
 10. Return response to client
 
-For streaming requests, steps 8-9 run asynchronously after the stream completes.
+For streaming requests, steps 8-9 run asynchronously after the stream completes. When the server is told to stop, it forwards nothing more and waits up to 8 seconds for the requests under way. What is not finished by then is recorded as far as it went.
 
 ## Analysis Pipeline
 
 Two-layer system:
 
-**Level 1 — Deterministic (<2ms):**
+**Level 1 — Deterministic (<2ms for a message of ordinary length):**
 - PII detection: 11 patterns (email, phone, IBAN, cards, postal addresses, dates of birth, passports, national IDs)
 - Keyword matching: regex patterns from active domain rule packs
 - Context-aware: common words require HR-context nearby to trigger
+- Runs in worker threads with a time limit. A slow pattern or a long text does not hold up other requests, and a text that was not checked completely is flagged: see [Long Texts and Slow Rules](configuration.md#long-texts-and-slow-rules)
 
 **Level 2 — LLM Judge (200-500ms, optional):**
 - Triggers when Level 1 flags something, or on random sample
@@ -42,7 +43,9 @@ Entry 3: prev_hash = entry_hash₂,  entry_hash = sha256(...)
 
 If any entry is modified, the chain breaks. Verification: `GET /verify`.
 
-An answer is not delivered without an entry: if the log cannot be written, the request fails. A streamed answer has left before its entry can be complete; if that entry cannot be written, Aulite forwards no further request (`503`) until it is.
+Every request that Aulite accepts gets an entry. An answer is not delivered without one: if the log cannot be written, the request fails. A streamed answer has left before its entry can be complete. An entry that cannot be written is kept, and Aulite accepts no further request (`503`) until it is in the log. It can be lost only in a crash, or if Aulite is stopped while the database cannot be written: then the server log says how many are missing, and the exit code is 1.
+
+Where an entry needs a remark, it is in `metadata`: `cutShortByStop` (the server stopped before the request was finished), `notForwarded` (the server was told to stop, or the log failed, while the request was checked), `answerNotAnalysed`, `scoredForBlocking` (the answer was delivered, a request with its score would have been blocked), `answeredAt` or `failedAt` (the entry was written later than that) and `textNotWritten`.
 
 The entry hash covers the entry's id, sequence, timestamp, previous hash, provider, model, risk score, risk level, action, check results, content pack, domains, client id, metadata, subscriber certificate, and a salted digest of the text: the request, the response and the passages the checks quote. The text itself can be left out, redacted, or erased later without breaking the chain: see [Text and Personal Data in the Audit Log](data-protection.md).
 

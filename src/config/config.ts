@@ -82,6 +82,13 @@ function checkLoggingConfig(logging: AuliteConfig["logging"]): void {
   }
 }
 
+/** A limit that cannot be read must not turn into no limit. */
+function checkLimit(name: string, value: unknown, max: number): void {
+  if (typeof value !== "number" || !(value > 0 && value <= max)) {
+    throw new Error(`${name} must be a number above 0 and up to ${max}; found "${String(value)}"`);
+  }
+}
+
 export function loadConfig(): AuliteConfig {
   let raw: Record<string, unknown> = {};
 
@@ -130,6 +137,14 @@ export function loadConfig(): AuliteConfig {
   if (process.env.AULITE_PORT) {
     config.server.port = parseInt(process.env.AULITE_PORT, 10);
   }
+  if (process.env.AULITE_MAX_BODY_MB) {
+    config.server.maxBodyMb = Number(process.env.AULITE_MAX_BODY_MB);
+  }
+  if (process.env.AULITE_CHECK_TIMEOUT_SECONDS) {
+    config.analysis.checkTimeoutSeconds = Number(process.env.AULITE_CHECK_TIMEOUT_SECONDS);
+  }
+  checkLimit("server.maxBodyMb", config.server.maxBodyMb, 200);
+  checkLimit("analysis.checkTimeoutSeconds", config.analysis.checkTimeoutSeconds, 600);
   if (process.env.AULITE_HOST) {
     config.server.host = process.env.AULITE_HOST;
   }

@@ -2,12 +2,15 @@ import "dotenv/config";
 import { existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { Server } from "node:http";
 import { serve } from "@hono/node-server";
 import { loadConfig } from "./config/config.js";
 import { initDatabase } from "./logging/schema.js";
 import { AuditLog } from "./logging/audit-log.js";
 import { startContentRetention } from "./logging/entry-content.js";
+import { Connections } from "./proxy/connections.js";
 import { createServer } from "./proxy/server.js";
+import { poolFor } from "./analysis/worker-pool.js";
 import { loadRulePacks, resolveRulesDir } from "./rules/loader.js";
 import { getContentPack } from "./rules/content-pack.js";
 import { readCertificate, deploymentKeyOf } from "./attestation/certificate.js";
@@ -17,7 +20,10 @@ import { readVersionInfo } from "./version.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-function main(): void {
+/** `docker stop` waits ten seconds before it ends the process by force. */
+const SHUTDOWN_LIMIT_MS = 8_000;
+
+async function main(): Promise<void> {
   const config = loadConfig();
   const { version, codename } = readVersionInfo();
   const db = initDatabase(config.logging.database);
@@ -25,6 +31,7 @@ function main(): void {
   const app = createServer(config, auditLog, version);
 
   const { rules } = loadRulePacks(config.analysis.domains, config.analysis.rulesDir);
+  await poolFor(config).warmUp();
   const contentPack = getContentPack(resolveRulesDir(config.analysis.rulesDir));
   if (contentPack.status === "modified") {
     logger.warn("Rule content differs from its manifest", { problems: contentPack.problems.slice(0, 10) });
@@ -72,7 +79,7 @@ function main(): void {
     resolve(process.cwd(), "dashboard/dist/index.html"),
   ].some(existsSync);
 
-  serve({ fetch: app.fetch, port: config.server.port }, () => {
+  const server = serve({ fetch: app.fetch, port: config.server.port }, () => {
     printBanner({
       version,
       codename,
@@ -93,14 +100,31 @@ function main(): void {
     });
   });
 
-  const shutdown = () => {
+  const connections = new Connections(server as Server);
+  let stoppingSince = 0;
+  const shutdown = async () => {
+    if (stoppingSince > 0) {
+      // `npm start` passes on a Ctrl-C that the terminal has sent already. Only a later one means "at once".
+      if (Date.now() - stoppingSince > 1000) process.exit(1);
+      return;
+    }
+    stoppingSince = Date.now();
     logger.info("Shutting down...");
+    const closed = connections.close();
+
+    const { cutShort, lost } = await auditLog.requests.finish(SHUTDOWN_LIMIT_MS);
+    if (cutShort > 0) logger.warn("Requests were cut short by the stop", { requests: cutShort });
+    if (lost > 0) logger.error("The audit log could not be written: entries are lost", { entries: lost });
+
+    // Their entries are written, but a slow client may still be reading.
+    const rest = Math.max(500, SHUTDOWN_LIMIT_MS - (Date.now() - stoppingSince));
+    await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, rest))]);
     db.close();
-    process.exit(0);
+    process.exit(lost > 0 ? 1 : 0);
   };
 
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
 }
 
-main();
+await main();

@@ -48,6 +48,17 @@ export function parseRequest(requestBody: string): Record<string, unknown> | nul
   }
 }
 
+/** Where a request goes. */
+export interface Route {
+  provider: string;
+  model: string | null;
+}
+
+export function routeOf(request: Record<string, unknown>, config: AuliteConfig): Route {
+  const model = typeof request.model === "string" ? request.model : null;
+  return { provider: detectProvider(model, config), model };
+}
+
 export function buildUpstreamRequest(
   requestBody: string,
   config: AuliteConfig,
@@ -55,9 +66,7 @@ export function buildUpstreamRequest(
 ): UpstreamRequest {
   const parsed = parseRequest(requestBody);
   if (!parsed) throw new ProxyError("The request body is not a JSON object");
-  const model = typeof parsed.model === "string" ? parsed.model : null;
-
-  const providerName = detectProvider(model, config);
+  const { provider: providerName, model } = routeOf(parsed, config);
   const providerConfig = config.provider[providerName as keyof typeof config.provider] as ProviderConfig | undefined;
 
   if (!providerConfig) {

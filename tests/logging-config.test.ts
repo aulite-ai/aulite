@@ -79,3 +79,47 @@ describe("Settings for the text in the audit log", () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("logging.retentionDays has no effect"));
   });
 });
+
+describe("Limits of the checks and of a request", () => {
+  const saved = { ...process.env };
+  const cwd = process.cwd();
+  let dir: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "aulite-limits-"));
+    process.chdir(dir);
+    process.env.ANTHROPIC_API_KEY = "test";
+    delete process.env.AULITE_MAX_BODY_MB;
+    delete process.env.AULITE_CHECK_TIMEOUT_SECONDS;
+  });
+  afterEach(() => {
+    process.chdir(cwd);
+    process.env = { ...saved };
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const limits = () => {
+    const { server, analysis } = loadConfig();
+    return [server.maxBodyMb, analysis.checkTimeoutSeconds];
+  };
+
+  it("have defaults, and are read from the file, and from the environment first", () => {
+    expect(limits()).toEqual([10, 30]);
+    writeFileSync("aulite.config.yml", "server:\n  maxBodyMb: 2\nanalysis:\n  checkTimeoutSeconds: 5\n");
+    expect(limits()).toEqual([2, 5]);
+    process.env.AULITE_MAX_BODY_MB = "0.5";
+    process.env.AULITE_CHECK_TIMEOUT_SECONDS = "60";
+    expect(limits()).toEqual([0.5, 60]);
+  });
+
+  it.each(["0", "-1", ".nan", ".inf", "ten", "'10'", "", "100000"])("do not start the proxy with %j", (value) => {
+    writeFileSync("aulite.config.yml", `server:\n  maxBodyMb: ${value}\n`);
+    expect(() => loadConfig()).toThrow(/server\.maxBodyMb must be a number above 0 and up to 200/);
+    writeFileSync("aulite.config.yml", `analysis:\n  checkTimeoutSeconds: ${value}\n`);
+    expect(() => loadConfig()).toThrow(/analysis\.checkTimeoutSeconds must be a number above 0 and up to 600/);
+  });
+
+  it("do not start the proxy with an unreadable value in the environment", () => {
+    process.env.AULITE_CHECK_TIMEOUT_SECONDS = "30s";
+    expect(() => loadConfig()).toThrow(/checkTimeoutSeconds must be a number/);
+  });
+});

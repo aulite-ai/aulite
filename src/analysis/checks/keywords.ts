@@ -1,4 +1,4 @@
-import type { KeywordRule } from "../../rules/types.js";
+import type { CompiledRule } from "../../rules/types.js";
 import type { CheckResult } from "../types.js";
 import { scoreToLevel } from "../types.js";
 import { findIn } from "../text.js";
@@ -31,27 +31,24 @@ function counts(match: string, index: number, text: string): boolean {
 }
 
 /** `text` is one text, or several readings of the same text (see `readings`). */
-export function checkKeywords(
-  text: string | string[],
-  rules: Array<{ regex: RegExp; rule: KeywordRule }>,
-): CheckResult[] {
-  const results: CheckResult[] = [];
+export function checkKeywords(text: string | string[], rules: CompiledRule[]): CheckResult[] {
+  return [...keywordSteps(text, rules)].filter((result) => result !== null);
+}
+
+/** The same check, one rule at a time: what it found, or null. */
+export function* keywordSteps(text: string | string[], rules: CompiledRule[]): Generator<CheckResult | null> {
   const texts = [text].flat();
 
   for (const { regex, rule } of rules) {
     const matches = findIn(texts, regex, counts);
 
-    if (matches.length > 0) {
-      results.push({
-        check: "keywords",
-        riskScore: rule.score,
-        riskLevel: scoreToLevel(rule.score),
-        details: `[${rule.category}] Matched ${matches.length} passage(s). ${rule.articleRef}`,
-        flaggedContent: matches.slice(0, 3).join(", "),
-        articleRef: rule.articleRef,
-      });
-    }
+    yield matches.length === 0 ? null : {
+      check: "keywords",
+      riskScore: rule.score,
+      riskLevel: scoreToLevel(rule.score),
+      details: `[${rule.category}] Matched ${matches.length} passage(s). ${rule.articleRef}`,
+      flaggedContent: matches.slice(0, 3).join(", "),
+      articleRef: rule.articleRef,
+    };
   }
-
-  return results;
 }

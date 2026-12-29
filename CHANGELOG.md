@@ -4,6 +4,28 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 
 ## Unreleased
 
+## 0.8.0 "Docket" — 2026-12-29
+
+The bundled rules are now `aulite-community` `2026.12.5`.
+
+### Added
+- **A long text no longer holds up other requests.** The patterns for personal data and for the rules, and the redaction of the audit log, now run in threads of their own, and one of them is always left to short texts. While a request of 9.5 MB was handled, other requests waited up to 0.12 seconds on our test machine, instead of 0.75 (1.5 with redaction).
+- **The checks have a time limit**, `analysis.checkTimeoutSeconds` (or `AULITE_CHECK_TIMEOUT_SECONDS`), 30 seconds by default. A text that was not checked completely by then is recorded with a `checks-unfinished` check and whatever was found; it is flagged in advisory mode and blocked in enforcing mode. Before, a custom rule with a badly written pattern could stop the proxy for minutes.
+- `server.maxBodyMb` (or `AULITE_MAX_BODY_MB`): the largest request that is accepted. It was fixed at 10 MB, which is still the default.
+- `/health` shows both limits.
+- The threads need about 30 MB more memory. Six requests of 9.5 MB at once took 7 seconds instead of 15 on our test machine; the memory they need at their peak depends on the text and was 10 to 25 % higher than before.
+
+### Changed
+- **In enforcing mode, an answer that scored for blocking was recorded as `block`, although the client had received it.** Aulite blocks requests, not answers. Such an entry now has the action `warn`, with the same score and findings and the remark `scoredForBlocking`, and is still listed with the incidents. Entries already in the log keep what they recorded: a `block` entry that names a model is an answer that was delivered.
+- In `redacted` mode, a text that cannot be redacted within the time limit is not kept. The entry says so.
+- **When the server is told to stop, it finishes what is under way**, for up to 8 seconds, and accepts no new ones. What is not finished by then is recorded as far as it went, with the remark `cutShortByStop`. Before, a stop broke off everything at once: a request that the provider already had, and even an answer the client already had, could be missing from the log.
+
+### Fixed
+- A request whose entry could not be written after it was forwarded got no entry at all. It is now kept and written later, as streamed answers were already.
+- When a provider failed, the entry named the default provider, and not the one that had been sent the text, and did not say what had been found in it.
+- What the patterns found in a request was missing from its entry if they did not find it again together with the answer. The score was right, the reason for it was not there.
+- The rule for child sexual abuse material missed an age written with several spaces or over the end of a line, such as "12  year  old".
+
 ## 0.7.2 "Charter" — 2026-12-29
 
 The bundled rules are now `aulite-community` `2026.12.4`. The engine itself has not changed.

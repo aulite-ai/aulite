@@ -1,7 +1,7 @@
 {
   "name": "aulite",
-  "version": "0.7.2",
-  "codename": "Charter",
+  "version": "0.8.0",
+  "codename": "Docket",
   "private": true,
   "type": "module",
   "description": "EU AI Act compliance proxy for AI systems — real-time monitoring, audit trail, and reporting",
@@ -11,7 +11,7 @@
   },
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "build": "tsup src/index.ts src/cli.ts --format esm --dts && node scripts/copy-rules.mjs && cd dashboard && npm run build",
+    "build": "tsup src/index.ts src/cli.ts src/analysis/worker.ts --format esm --dts && node scripts/copy-rules.mjs && cd dashboard && npm run build",
     "build:dashboard": "cd dashboard && npm run build",
     "start": "node dist/index.js",
     "test": "vitest run",

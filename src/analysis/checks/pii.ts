@@ -155,25 +155,32 @@ export function redactPii(text: string): string {
   return text;
 }
 
+export const PII_PATTERN_COUNT = PII_PATTERNS.length;
+
 /** `text` is one text, or several readings of the same text (see `readings`). */
 export function checkPii(text: string | string[]): CheckResult[] {
-  const results: CheckResult[] = [];
+  return [...piiSteps(text)].filter((result) => result !== null);
+}
+
+/** The same check, one pattern at a time: what it found, or null. */
+export function* piiSteps(text: string | string[]): Generator<CheckResult | null> {
   let rest = [text].flat();
 
   for (const { name, pattern, score, articleRef } of PII_PATTERNS) {
     const matches = findIn(rest, pattern);
-    if (matches.length === 0) continue;
+    if (matches.length === 0) {
+      yield null;
+      continue;
+    }
     rest = rest.map((r) => r.replace(pattern, "\n"));
 
-    results.push({
+    yield {
       check: "pii",
       riskScore: score,
       riskLevel: scoreToLevel(score),
       details: `Found ${matches.length} potential ${name}(s) in text. PII should be anonymized before sending to external AI providers.`,
       flaggedContent: matches.slice(0, 3).join(", "),
       articleRef,
-    });
+    };
   }
-
-  return results;
 }

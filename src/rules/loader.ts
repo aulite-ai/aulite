@@ -3,13 +3,13 @@ import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
-import type { KeywordRule, LoadedRulePack } from "./types.js";
+import type { CompiledRule, KeywordRule, LoadedRulePack } from "./types.js";
 import { getContentPack, clearContentPackCache } from "./content-pack.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 export interface MergedRules {
-  rules: Array<{ regex: RegExp; rule: KeywordRule }>;
+  rules: CompiledRule[];
   prompt: string;
 }
 

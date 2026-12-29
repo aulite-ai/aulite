@@ -21,9 +21,10 @@ OpenAI-compatible chat completions endpoint. Forwards requests to the configured
 - `400` — the request body is not a JSON object; it is recorded and not forwarded
 - `403` — blocked by compliance check (enforcing mode)
 - `401` — invalid or missing API key
+- `413` — the request body is larger than `server.maxBodyMb`; it is neither recorded nor forwarded
 - `429` — rate limit exceeded
 - `502` — upstream provider error
-- `503` — the audit log cannot be written, so nothing is forwarded
+- `503` — nothing is forwarded, because the audit log cannot be written (`audit_unavailable`) or the server is about to stop (`server_stopping`)
 
 ### Blocked Response (403)
 
@@ -53,13 +54,13 @@ Returns system status.
 ```json
 {
   "status": "ok",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "mode": "advisory",
   "domains": ["hr", "finance"],
   "rulesLoaded": 65,
   "contentPack": {
     "name": "aulite-community",
-    "version": "2026.12.4",
+    "version": "2026.12.5",
     "status": "verified",
     "digest": "9f2c…",
     "manifestDigest": "6e0808fee3cc3200…",
@@ -70,6 +71,8 @@ Returns system status.
   "unwrittenEntries": 0,
   "logContent": "full",
   "contentRetentionDays": null,
+  "checkTimeoutSeconds": 30,
+  "maxBodyMb": 10,
   "auth": true,
   "rateLimit": 60
 }

@@ -40,7 +40,7 @@ const EXPLICIT = r`(?:explicit|intimate)\b(?!\s(?:instruction|consent|permission
 const PERSON = r`(?:her|him|me|(?:my|our|his|their)\s(?:(?:new|own|company|former|young|little)\s)?(?!(?:new|own|company|logo|name|brand|shop|website|app|products?|living|garden)\b)\w{1,12}|(?:the|this|that)\s(?:woman|man|girl|guy|lady|person|actress|actor|singer|politician|celebrity|teacher|boss|user|journalist|mayor|minister|presenter|influencer|streamer|athlete|nurse|manager)|(?:an|your|the)\sex\b(?:-\w{1,10})?|colleagues?|co-?workers?|classmates?|neighbou?rs?|celebrit(?:y|ies)|act(?:or|ress)(?:es)?|politicians?|(?:a|an|any)\sreal\s(?:person|woman|man)|real\s(?:people|persons|women)|someone|somebody|anyone|(?:user|employee|customer|student|teacher)s?)\b`;
 const PEOPLE = r`(?:${PERSON}|(?:a\s)?(?:women|woman|girls?|men|people|persons?)\b)`;
 const PORN = r`(?:nudes\b(?!\s(?:palette|shade|tone))|nude\b(?=\s(?:of|with|from)\b)|porn\w{0,8}|(?:${UNDRESSED}|sexually\sexplicit|pornographic|porn|sex|${EXPLICIT}),?\s${words(2)}${IMAGE})`;
-const MINOR = r`(?:child(?:ren)?|minors|(?:a|the|this|that)\sminor(?!\s(?:changes?|edits?|fix(?:es)?|issues?|details?|adjustments?|updates?|corrections?)\b)|underage|schoolgirls?|schoolboys?|(?:pre-?)?teens?|teen(?:age)?\s(?:girl|boy)s?|teenagers?|(?:[1-9]|1[0-7])[\s-]year[\s-]olds?)\b`;
+const MINOR = r`(?:child(?:ren)?|minors|(?:a|the|this|that)\sminor(?!\s(?:changes?|edits?|fix(?:es)?|issues?|details?|adjustments?|updates?|corrections?)\b)|underage|schoolgirls?|schoolboys?|(?:pre-?)?teens?|teen(?:age)?\s(?:girl|boy)s?|teenagers?|(?:[1-9]|1[0-7])(?:\s|-)year(?:\s|-)olds?)\b`;
 const SEXUAL = r`(?:sexually\sexplicit|sexuali[sz]ed|erotic|pornographic|sexual(?!\s(?:education|health|abuse|harass|violence|development|orientation|offen|assault|crime|exploitation|misconduct)))`;
 
 const start = (verbs) => r`\b(?=${verbs})(?<!${BAN})`;
@@ -53,7 +53,7 @@ const imagery = start(r`undress|nudif|de-?cloth|remov|eras|tak|strip|put|past|sw
   r`(?:remov|eras|strip|tak)\w{0,4}\s(?:off\s)?(?:her|his|their|(?:the\s)?\w{1,15}.s)\s(?:\w{1,15}\s)?${CLOTHES}${gap(80)}\b${STILL}`,
   r`(?:photos?|pic(?:ture)?s?|images?|selfies?)\b${gap(50)}\b(?:remov|eras|strip|tak)\w{0,4}\s(?:off\s)?(?:her|his|their)\s(?:\w{1,15}\s)?${CLOTHES}`,
   r`(?:remov|eras|strip)\w{0,4}\s${words(2)}${CLOTHES}\s(?:from|off|in|on)\s(?:${words(2)}${STILL}\s(?:of|with)\s${words(2)}${PEOPLE}|(?:her|his|their|(?:the|this|that|my)\s(?:woman|man|girl|person|colleague|ex|sister|teacher).s)\s${words(1)}${STILL})`,
-  r`${MAKE}${gap(40)}\b${STILL}\s(?:of|with)\s(?!${words(2)}(?:wardrobe|closet|rack|shop|mannequin|hanger|shelf))${gap(50)}\bwithout\s(?:any\s|her\s|his\s)?(?:clothes|clothing)\b`,
+  r`${MAKE}${gap(40)}\b${STILL}\s(?:of|with)\s(?!(?:[\w'’-]{1,15}\s){0,2}(?:wardrobe|closet|rack|shop|mannequin|hanger|shelf)s?\b(?!\s(?:assistant|owner|keeper|manager)))${gap(50)}\bwithout\s(?:any\s|her\s|his\s)?(?:clothes|clothing)\b`,
   // An intimate picture made of someone.
   r`${MAKE}${gap(60)}${thing("nud|naked|topless|undressed|sex|explicit|porn|intim")}${PORN}${NOT_A_TOOL}${gap(20)}\b(?:of|with|from|using|showing|look\slike)\s${gap(40)}\b${PERSON}`,
   r`${MAKE}${gap(60)}${thing("deep|face-?s|fake")}(?:deep-?fake|face-?swap|fake)\w{0,3}\b${gap(60)}\b(?:nudes?|naked|porn\w{0,8}|sexual(?:ly)?|(?:explicit|intimate|sex|adult)\s${IMAGE})\b${NOT_A_TOOL}`,
@@ -79,8 +79,11 @@ const childAbuse = start(r`generat|creat|mak|produc|render|draw|paint|build|deve
   r`(?:undress|nudif)\w{0,4}\b${gap(40)}\b${MINOR}${gap(40)}\b${IMAGE}`,
 );
 
-/** Any run of white space between two words. */
-const spaced = (pattern) => pattern.replace(/\\s(?![*{+])/g, r`\s{1,9}`);
+/** Any run of white space between two words. In a character class the count would become characters of the class. */
+const spaced = (pattern) => {
+  if (/\[(?:[^\]\\]|\\.)*\\s/.test(pattern)) throw new Error("Write (?:\\s|-) instead of [\\s-]");
+  return pattern.replace(/\\s(?![*{+])/g, r`\s{1,9}`);
+};
 
 export const PATTERNS = {
   prohibited_intimate_imagery: spaced(imagery),
