@@ -82,6 +82,6 @@ No Anthropic, OpenAI, or any external API key needed — traffic stays entirely 
 
 ## Streaming
 
-Aulite supports SSE streaming for all providers. When your application sends `"stream": true`, the response is streamed to the client in real-time. Compliance analysis runs asynchronously after the stream completes — zero latency penalty.
+Aulite supports SSE streaming for all providers. When your application sends `"stream": true`, the response is streamed to the client in real-time. The response is analysed after the stream completes, so the analysis does not delay it.
 
 Anthropic streaming events are automatically transformed to OpenAI SSE format, so your application always receives a consistent stream format regardless of the upstream provider.

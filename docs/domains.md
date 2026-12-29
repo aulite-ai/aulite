@@ -44,7 +44,7 @@ Each rule consists of:
 - **Pattern** — regex matched against request and response text
 - **Score** — 0-10 severity (10 = prohibited practice, 3 = minor indicator)
 - **Category** — classification (e.g., `discrimination_age`, `proxy_race`, `prohibited_emotion`)
-- **Article reference** — specific EU law article (e.g., `Dir. 2000/78/EC`, `AI Act Art. 5(1)(f)`)
+- **Article reference** — the provision the rule relates to (e.g., `Dir. 2000/78/EC`, `AI Act Art. 5(1)(f)`). A match is a reason to look, not a finding that the provision was breached
 
 Context-aware matching: common English words like `single`, `blind`, `competitive` only trigger when HR-context words (`candidate`, `applicant`, `hire`, etc.) appear within 100 characters.
 

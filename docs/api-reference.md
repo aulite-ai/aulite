@@ -57,11 +57,11 @@ Returns system status.
   "rulesLoaded": 65,
   "contentPack": {
     "name": "aulite-community",
-    "version": "2026.12.0",
+    "version": "2026.12.1",
     "status": "verified",
     "digest": "9f2c…",
     "manifestDigest": "6e0808fee3cc3200…",
-    "reviewedAt": "2026-03-22"
+    "reviewedAt": "2026-12-29"
   },
   "subscriberCertificate": "none",
   "auditEntries": 1247,
@@ -111,7 +111,11 @@ Generates an Art. 27 Fundamental Rights Impact Assessment draft (PDF).
 
 ### GET /api/reports/incidents
 
-Generates an Art. 73 Incident Report (PDF) for blocked and high-risk requests.
+Generates a list of the requests that were blocked or scored 7 or higher (PDF), for a person to assess as possible serious incidents (Art. 73).
+
+### GET /api/reports/monitoring
+
+Generates a summary of the monitoring data of the period (PDF), for post-market monitoring (Art. 72).
 
 ## Dashboard
 

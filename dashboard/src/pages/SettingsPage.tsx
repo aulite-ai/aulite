@@ -44,11 +44,11 @@ export function SettingsPage() {
         <Row label="Total Entries" value={(health.auditEntries ?? 0).toLocaleString()} />
         <Row
           label="Hash Chain Integrity"
-          value={chain.valid ? `Valid (${chain.entriesChecked} entries verified)` : "BROKEN — tampering detected"}
+          value={chain.valid ? `Valid (${chain.entriesChecked} entries verified)` : "BROKEN — altered or damaged"}
           ok={chain.valid}
         />
         <Row label="Hash Algorithm" value="SHA-256" />
-        <Row label="Storage" value="SQLite (WAL mode, append-only)" />
+        <Row label="Storage" value="SQLite (WAL mode)" />
       </Section>
     </div>
   );
