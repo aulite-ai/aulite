@@ -59,7 +59,8 @@ Returns system status.
     "name": "aulite-community",
     "version": "2026.12.0",
     "status": "verified",
-    "digest": "6e0808fee3cc3200…",
+    "digest": "9f2c…",
+    "manifestDigest": "6e0808fee3cc3200…",
     "reviewedAt": "2026-03-22"
   },
   "auditEntries": 1247,

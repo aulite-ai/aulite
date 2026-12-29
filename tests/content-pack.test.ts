@@ -5,7 +5,7 @@ import { join } from "node:path";
 import Database from "better-sqlite3";
 import { initDatabase } from "../src/logging/schema.js";
 import { AuditLog } from "../src/logging/audit-log.js";
-import { resolveRulesDir, clearRuleCache } from "../src/rules/loader.js";
+import { resolveRulesDir, clearRuleCache, loadRulePacks, discoverDomains } from "../src/rules/loader.js";
 import {
   inspectContentPack,
   writeManifest,
@@ -133,6 +133,47 @@ describe("Content pack verification", () => {
     expect(inspectContentPack(dir, [keys.publicKeyPem]).status).toBe("verified");
   });
 
+  it("records the digest of the files actually on disk, not of the manifest", () => {
+    writeManifest(dir, META, keys.privateKeyPem);
+    const intact = inspectContentPack(dir, [keys.publicKeyPem]);
+    expect(intact.manifestDigest).toMatch(/^[0-9a-f]{64}$/);
+
+    writeFileSync(join(dir, "hr", "rules.yml"), "- pattern: 'one'\n  score: 0\n  category: c\n  articleRef: r\n");
+    const first = inspectContentPack(dir, [keys.publicKeyPem]);
+    writeFileSync(join(dir, "hr", "rules.yml"), "- pattern: 'two'\n  score: 0\n  category: c\n  articleRef: r\n");
+    const second = inspectContentPack(dir, [keys.publicKeyPem]);
+
+    // Same manifest, three different rule sets: each must be told apart in the audit record.
+    expect(first.status).toBe("modified");
+    expect(first.manifestDigest).toBe(intact.manifestDigest);
+    expect(second.manifestDigest).toBe(intact.manifestDigest);
+    expect(new Set([intact.digest, first.digest, second.digest]).size).toBe(3);
+    expect(contentPackStamp(first)).not.toBe(contentPackStamp(second));
+  });
+
+  it("never loads rules from a path the digest does not cover", () => {
+    // Dot-directories, top-level files and anything outside the pack are not hashed,
+    // so the loader must refuse to read rules from them.
+    mkdirSync(join(dir, ".hidden"));
+    writeFileSync(join(dir, ".hidden", "rules.yml"), "- pattern: 'x'\n  score: 0\n  category: c\n  articleRef: r\n");
+    writeFileSync(join(dir, "rules.yml"), "- pattern: 'y'\n  score: 0\n  category: c\n  articleRef: r\n");
+    const outside = mkdtempSync(join(tmpdir(), "aulite-outside-"));
+    writeFileSync(join(outside, "rules.yml"), "- pattern: 'z'\n  score: 0\n  category: c\n  articleRef: r\n");
+    writeManifest(dir, META, keys.privateKeyPem);
+    expect(inspectContentPack(dir, [keys.publicKeyPem]).status).toBe("verified");
+
+    const escape = join("..", outside.split("/").pop() as string);
+    for (const domain of [".hidden", "", ".", "..", escape, "hr/../.hidden", "hr\\..\\.hidden"]) {
+      clearRuleCache();
+      expect(() => loadRulePacks([domain], dir), `domain ${JSON.stringify(domain)}`).toThrow(/Invalid domain name/);
+    }
+    clearRuleCache();
+    expect(discoverDomains(dir).map((d) => d.name)).toEqual(["hr"]);
+    clearRuleCache();
+    expect(loadRulePacks(["hr"], dir).rules).toHaveLength(2);
+    rmSync(outside, { recursive: true, force: true });
+  });
+
   it("covers rule directories reached through a symbolic link", () => {
     writeManifest(dir, META, keys.privateKeyPem);
     const outside = mkdtempSync(join(tmpdir(), "aulite-outside-"));
@@ -170,11 +211,11 @@ describe("Content pack in the audit log", () => {
   let auditLog: AuditLog;
   const stampA = contentPackStamp({
     name: "aulite-community", version: "2026.12.0", releasedAt: null, reviewedAt: null,
-    digest: "a".repeat(64), status: "verified", problems: [],
+    digest: "a".repeat(64), manifestDigest: "c".repeat(64), status: "verified", problems: [],
   });
   const stampB = contentPackStamp({
     name: "custom", version: "unversioned", releasedAt: null, reviewedAt: null,
-    digest: "b".repeat(64), status: "unsigned", problems: [],
+    digest: "b".repeat(64), manifestDigest: null, status: "unsigned", problems: [],
   });
   const entry = { requestBody: "{}", responseBody: "{}", provider: "openai", model: "gpt-4o" };
 
@@ -189,8 +230,10 @@ describe("Content pack in the audit log", () => {
 
   it("round-trips a stamp", () => {
     expect(parseContentPackStamp(stampA)).toEqual({
-      name: "aulite-community", version: "2026.12.0", digest: "a".repeat(64), status: "verified",
+      name: "aulite-community", version: "2026.12.0", digest: "a".repeat(64),
+      manifestDigest: "c".repeat(64), status: "verified",
     });
+    expect(parseContentPackStamp(stampB)).toMatchObject({ manifestDigest: null, status: "unsigned" });
     expect(parseContentPackStamp(null)).toBeNull();
     expect(parseContentPackStamp("garbage")).toBeNull();
   });

@@ -131,6 +131,7 @@ export function createServer(config: AuliteConfig, auditLog: AuditLog, version =
         version: contentPack.version,
         status: contentPack.status,
         digest: contentPack.digest,
+        manifestDigest: contentPack.manifestDigest,
         reviewedAt: contentPack.reviewedAt,
       },
       auditEntries: stats.total,

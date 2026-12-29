@@ -168,7 +168,8 @@ export function generateAuditReport(db: Database.Database, range: DateRange): PD
     "Each audit entry records which rule content evaluated it. The record is part of the entry's " +
     "hash, so it cannot be altered without breaking the chain. Integrity is checked when the proxy " +
     "starts: the rule files are compared with the pack manifest, and the manifest signature is " +
-    "verified against the publisher keys built into Aulite.",
+    "verified against the publisher keys built into Aulite. The digest shown is computed over the " +
+    "rule files that were actually loaded.",
   );
 
   const packUsage = getContentPackUsage(db, range);
@@ -186,7 +187,7 @@ export function generateAuditReport(db: Database.Database, range: DateRange): PD
       p.digest ? `${p.digest.slice(0, 16)}…` : "—",
       String(p.entries),
     ]);
-    table(doc, ["Pack", "Version", "Integrity", "SHA-256", "Entries"], packRows, [115, 75, 150, 105, 50]);
+    table(doc, ["Pack", "Version", "Integrity", "Content SHA-256", "Entries"], packRows, [115, 75, 150, 105, 50]);
   } else {
     paragraph(doc, "No audit entries in this period.");
   }

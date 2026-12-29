@@ -27,11 +27,11 @@ When the proxy starts it hashes every content file, compares the result with `ma
 
 Nothing is blocked: custom and modified rules still load. The status is recorded, not enforced.
 
-Content files are everything inside the pack's sub-directories. Dotfiles and files at the top level of the directory are ignored.
+Content files are everything inside the pack's sub-directories. Dotfiles and files at the top level of the directory are not content, and the rule loader never reads them: a domain name must be a plain directory name (letters, digits, `-`, `_`), so rules cannot be loaded from a hidden directory or from outside the pack.
 
 ## Where the result is recorded
 
-- **Every audit entry** stores the pack name, version, manifest digest and status. The record is part of the entry's hash, so changing it breaks the chain (`aulite verify`).
+- **Every audit entry** stores the pack name, version, status and two digests: one computed over the rule files actually loaded, one of the manifest. Two differently edited copies of the same pack are therefore told apart. The record is part of the entry's hash, so changing it breaks the chain (`aulite verify`).
 - **The Art. 12 audit report** lists which pack versions evaluated the entries of the period, and how many entries each.
 - **`GET /health`** returns the pack currently loaded.
 

@@ -17,6 +17,28 @@ export interface DomainInfo {
   ruleCount: number;
 }
 
+/**
+ * A domain is a single directory directly under the rules directory. The name
+ * rule keeps the loader inside the files that the content-pack digest covers:
+ * no path separators, no "..", no dot-directories, no empty name.
+ */
+const DOMAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+
+export function isValidDomainName(name: string): boolean {
+  return DOMAIN_NAME.test(name);
+}
+
+function domainDir(baseDir: string, domain: string): string {
+  if (!isValidDomainName(domain)) {
+    throw new Error(`Invalid domain name: "${domain}". Use letters, digits, "-" and "_" only.`);
+  }
+  const dir = resolve(baseDir, domain);
+  if (dirname(dir) !== baseDir) {
+    throw new Error(`Domain "${domain}" resolves outside the rules directory.`);
+  }
+  return dir;
+}
+
 const cache = new Map<string, MergedRules>();
 let resolvedRulesDir: string | null = null;
 
@@ -89,11 +111,11 @@ export function loadRulePacks(domains: string[], rulesDir?: string): MergedRules
 
   const baseDir = rulesDir ? resolve(rulesDir) : findRulesDir();
 
-  const basePack = loadPack(resolve(baseDir, "base"), "base");
+  const basePack = loadPack(domainDir(baseDir, "base"), "base");
 
   const domainPacks: LoadedRulePack[] = [];
   for (const domain of domains) {
-    const dir = resolve(baseDir, domain);
+    const dir = domainDir(baseDir, domain);
     if (!existsSync(dir)) {
       const available = discoverDomains(baseDir);
       const listing = available.map((d) => `  - ${d.name}: ${d.description}`).join("\n");
@@ -138,7 +160,7 @@ export function discoverDomains(rulesDir?: string): DomainInfo[] {
 
   const result: DomainInfo[] = [];
   for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name === "base") continue;
+    if (!entry.isDirectory() || entry.name === "base" || !isValidDomainName(entry.name)) continue;
 
     const dir = resolve(baseDir, entry.name);
     const rulesPath = resolve(dir, "rules.yml");

@@ -311,7 +311,8 @@ async function runContent(): Promise<void> {
   Pack:         ${pack.name} ${pack.version}
   Released:     ${pack.releasedAt ?? "—"}
   Law reviewed: ${pack.reviewedAt ?? "—"}
-  SHA-256:      ${pack.digest}
+  Content:      sha256:${pack.digest}
+  Manifest:     ${pack.manifestDigest ? `sha256:${pack.manifestDigest}` : "—"}
   Status:       ${label[pack.status]}`);
     for (const problem of pack.problems) console.log(`    - ${problem}`);
     console.log("");

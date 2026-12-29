@@ -31,8 +31,13 @@ export interface ContentPackInfo {
   version: string;
   releasedAt: string | null;
   reviewedAt: string | null;
-  /** sha256 of manifest.json; without a manifest, sha256 over the sorted file digests. */
+  /**
+   * sha256 over the sorted digests of the content files actually on disk. It
+   * identifies the rules that were evaluated, whatever the manifest claims.
+   */
   digest: string;
+  /** sha256 of manifest.json, or null when there is no usable manifest. */
+  manifestDigest: string | null;
   status: ContentPackStatus;
   /** What differs from the manifest when status is "modified". */
   problems: string[];
@@ -42,6 +47,7 @@ export interface ContentPackStamp {
   name: string;
   version: string;
   digest: string;
+  manifestDigest: string | null;
   status: ContentPackStatus;
 }
 
@@ -170,6 +176,7 @@ export function inspectContentPack(
     releasedAt: null,
     reviewedAt: null,
     digest: fileSetDigest(files),
+    manifestDigest: null,
     status,
     problems,
   });
@@ -198,7 +205,8 @@ export function inspectContentPack(
     version: manifest.version,
     releasedAt: manifest.releasedAt || null,
     reviewedAt: manifest.reviewedAt || null,
-    digest: sha256(raw),
+    digest: fileSetDigest(files),
+    manifestDigest: sha256(raw),
     status,
     problems,
   };
@@ -227,6 +235,7 @@ export function contentPackStamp(info: ContentPackInfo): string {
     name: info.name,
     version: info.version,
     digest: info.digest,
+    manifestDigest: info.manifestDigest,
     status: info.status,
   };
   return JSON.stringify(stamp);
@@ -240,10 +249,17 @@ export function parseContentPackStamp(stamp: string | null | undefined): Content
       typeof s.name === "string" &&
       typeof s.version === "string" &&
       typeof s.digest === "string" &&
+      (s.manifestDigest === null || typeof s.manifestDigest === "string") &&
       typeof s.status === "string" &&
       STATUSES.includes(s.status)
     ) {
-      return { name: s.name, version: s.version, digest: s.digest, status: s.status as ContentPackStatus };
+      return {
+        name: s.name,
+        version: s.version,
+        digest: s.digest,
+        manifestDigest: s.manifestDigest as string | null,
+        status: s.status as ContentPackStatus,
+      };
     }
   } catch {
     // fall through
