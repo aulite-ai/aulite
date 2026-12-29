@@ -3,7 +3,7 @@
 <img src="docs/banner.jpg" alt="Aulite — EU AI Act Compliance Proxy" width="100%" />
 
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-708%20passing-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/tests-710%20passing-brightgreen.svg)]()
 [![Docker Pulls](https://img.shields.io/docker/pulls/el1ght/aulite.svg?logo=docker&logoColor=white)](https://hub.docker.com/r/el1ght/aulite)
 [![Docker Size](https://img.shields.io/docker/image-size/el1ght/aulite/latest?logo=docker&logoColor=white&label=image)](https://hub.docker.com/r/el1ght/aulite)
 [![Node](https://img.shields.io/badge/node-%3E%3D22-339933.svg?logo=node.js&logoColor=white)]()

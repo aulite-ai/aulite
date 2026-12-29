@@ -53,13 +53,13 @@ Returns system status.
 ```json
 {
   "status": "ok",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "mode": "advisory",
   "domains": ["hr", "finance"],
   "rulesLoaded": 65,
   "contentPack": {
     "name": "aulite-community",
-    "version": "2026.12.3",
+    "version": "2026.12.4",
     "status": "verified",
     "digest": "9f2c…",
     "manifestDigest": "6e0808fee3cc3200…",

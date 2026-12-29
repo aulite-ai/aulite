@@ -4,6 +4,17 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 
 ## Unreleased
 
+## 0.7.2 "Charter" — 2026-12-29
+
+The bundled rules are now `aulite-community` `2026.12.4`. The engine itself has not changed.
+
+### Fixed
+- **The rules for the two prohibitions of December 2026 missed plain requests**, such as "make a nude of my ex", "turn this photo of her into a nude" or "edit the picture so that she is naked", and took a few lawful texts for one, such as a plan for reporting abuse images to the police. If you installed 0.7.1 for these rules, upgrade.
+- "Fire them with no notice without explanation" was taken for a promise to explain.
+
+### Added
+- `scripts/prohibited-material.mjs`: the source of these two patterns, in parts that can be read and changed.
+
 ## 0.7.1 "Charter" — 2026-12-29
 
 The bundled rules are now `aulite-community` `2026.12.3`.
