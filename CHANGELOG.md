@@ -4,6 +4,8 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 
 ## Unreleased
 
+## 0.7.1 "Charter" — 2026-12-29
+
 The bundled rules are now `aulite-community` `2026.12.3`. The engine itself has not changed.
 
 ### Added
