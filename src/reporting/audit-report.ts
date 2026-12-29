@@ -17,6 +17,13 @@ export interface ReportAttestation extends CheckOptions {
 
 const DATE_LIKE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?Z?)?$/;
 
+const MAX_PROBLEMS_SHOWN = 5;
+
+/** A line of diagnostics made safe to print: no control characters, bounded length. */
+function printable(text: string): string {
+  return text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").slice(0, 200);
+}
+
 /** base64 in lines, for printing: line breaks and spaces in base64 carry no meaning. */
 function inGroups(base64: string): string {
   return (base64.match(/.{1,76}/g) ?? []).join("\n");
@@ -145,8 +152,12 @@ export function generateAuditReport(
     "the hash of the previous entry, creating a tamper-evident chain of custody. The integrity " +
     "of the complete audit trail can be verified at any time via the /verify endpoint.",
   );
-  // Checked for this report, not assumed: every entry hash is recomputed.
+  // Checked for this report, not assumed: every entry hash is recomputed, and
+  // the chain is compared with every anchor of it. Evidence counts as intact
+  // only if both hold: a chain rewritten from end to end still recomputes.
   const chain = verifyChain(db);
+  const anchorCheck = verifyAnchorsAgainstChain(db);
+  const intact = chain.valid && anchorCheck.valid;
   keyValue(
     doc,
     "Chain check for this report",
@@ -163,7 +174,6 @@ export function generateAuditReport(
   const anchors = listAnchors(db).filter((a) => a.status === "anchored");
   if (anchors.length > 0) {
     const latest = anchors[anchors.length - 1];
-    const anchorCheck = verifyAnchorsAgainstChain(db);
     paragraph(doc,
       "The audit chain head is periodically anchored to the Sigstore Rekor public transparency log, " +
       "operated by the Linux Foundation. Once published, a Rekor entry is immutable and cannot be " +
@@ -189,6 +199,28 @@ export function generateAuditReport(
       "deployment. When enabled, chain-head snapshots are published to a public append-only log, " +
       "adding independent tamper-evidence verifiable without trusting the operator.",
     );
+  }
+
+  if (anchorCheck.anchorsChecked > 0) {
+    keyValue(
+      doc,
+      "Anchors against the chain",
+      anchorCheck.valid
+        ? `CONSISTENT — ${anchorCheck.anchorsChecked} checked`
+        : `FAILED — ${anchorCheck.problems.length} problem(s) in ${anchorCheck.anchorsChecked} anchors`,
+    );
+  }
+  if (!anchorCheck.valid) {
+    paragraph(doc,
+      "The audit chain does not match what was anchored. Entries were changed, removed or rewritten " +
+      "after an anchor was made, or the anchor records themselves were altered:",
+    );
+    for (const problem of anchorCheck.problems.slice(0, MAX_PROBLEMS_SHOWN)) {
+      paragraph(doc, `— ${printable(problem)}`);
+    }
+    if (anchorCheck.problems.length > MAX_PROBLEMS_SHOWN) {
+      paragraph(doc, `— and ${anchorCheck.problems.length - MAX_PROBLEMS_SHOWN} more.`);
+    }
   }
 
   sectionTitle(doc, "9. Rule Content Provenance");
@@ -231,7 +263,7 @@ export function generateAuditReport(
   );
 
   const holders = getSubscriberUsage(db, range, attestation);
-  const attested = chain.valid ? holders.filter((h) => h.certificate && h.file && h.stamp) : [];
+  const attested = intact ? holders.filter((h) => h.certificate && h.file && h.stamp) : [];
 
   if (holders.length > 0) {
     const holderRows = holders.map((h) => [
@@ -245,10 +277,10 @@ export function generateAuditReport(
     ]);
     table(doc, ["Subscriber", "Certificate", "When recorded", "Checked for this report", "Entries"], holderRows, [160, 95, 75, 115, 50]);
 
-    if (!chain.valid && holders.some((h) => h.stamp)) {
+    if (!intact && holders.some((h) => h.stamp)) {
       paragraph(doc,
-        "The audit chain does not verify (section 7), so nothing recorded in it is attested. " +
-        "The names above are claims.",
+        `The audit trail does not verify (section ${chain.valid ? "8" : "7"}), so nothing recorded in it is ` +
+        "attested. The names above are claims.",
       );
     }
     for (const h of holders) {
@@ -297,15 +329,23 @@ export function generateAuditReport(
         to: range.to,
         generatedAt: new Date().toISOString(),
         chain: { valid: chain.valid, entries: chain.entriesChecked, headSequence: head.sequence, headHash: head.entry_hash },
+        anchors: { valid: anchorCheck.valid, checked: anchorCheck.anchorsChecked, inclusionVerified: anchorCheck.inclusionValid },
         periodEntries: holders.reduce((sum, h) => sum + h.entries, 0),
+        figures: overview,
         certificates: [...shown].sort(),
       });
       doc.moveDown(0.5);
       paragraph(doc,
         "This report carries a statement of the deployment, signed with the deployment key named in the " +
         "certificate: only the deployment Aulite certified for this organisation can have produced it. It " +
-        "states the period, the number of entries and the head of the audit chain this report was " +
-        "generated from. Certificate, statement and both signatures are printed in the appendix.",
+        "states the period, the head of the audit chain this report was generated from, the result of " +
+        "the chain and anchor checks, and the figures of sections 1 and 2. Certificate, statement and " +
+        "both signatures are printed in the appendix.",
+      );
+      paragraph(doc,
+        "The signature covers that statement, not this document. A figure printed in this report and " +
+        "not repeated in the statement is not signed; it can be recomputed from the audit log the " +
+        "statement points at.",
       );
       material.push(
         ["Statement of the deployment (base64 of its UTF-8 text)", Buffer.from(signed.statement, "utf8").toString("base64")],

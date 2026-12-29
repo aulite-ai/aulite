@@ -13,7 +13,8 @@ import { generateContentKeyPair, isPublisherSignature, signAsPublisher } from ".
 import { initDatabase } from "../src/logging/schema.js";
 import { AuditLog } from "../src/logging/audit-log.js";
 import { hashAuditEntry } from "../src/utils/hash.js";
-import { getSubscriberUsage } from "../src/reporting/stats.js";
+import { Anchorer, type SigningKey } from "../src/logging/anchor.js";
+import { getOverviewStats, getSubscriberUsage } from "../src/reporting/stats.js";
 import { generateAuditReport } from "../src/reporting/audit-report.js";
 import { createServer } from "../src/proxy/server.js";
 import type { AuliteConfig } from "../src/config/types.js";
@@ -502,9 +503,50 @@ describe("Subscriber certificate in the audit log", () => {
     expect(statements[0]).toMatchObject({
       type: STATEMENT_TYPE, format: 1, report: "art12-audit", from: range.from, to: range.to,
       chain: { valid: true, entries: 3, headSequence: head.sequence, headHash: head.hash },
+      anchors: { valid: true, checked: 0, inclusionVerified: 0 },
       periodEntries: 3,
       certificates: [info.digest],
     });
+  });
+
+  it("signs the figures the report prints, so that they can be compared", async () => {
+    auditLog.rememberCertificate(info.digest as string, info.file as CertificateFile);
+    auditLog.setSubscriber(stamp);
+    auditLog.append({ ...entry, riskScore: 8, riskLevel: "high", actionTaken: "block" });
+    auditLog.append({ ...entry, riskScore: 0, riskLevel: "none", actionTaken: "pass" });
+
+    const { statements, signStatement } = signer();
+    await render(generateAuditReport(db, range, { ...today, signStatement }));
+
+    const figures = getOverviewStats(db, range);
+    expect(figures).toMatchObject({ totalRequests: 2, flaggedRequests: 1, blockedRequests: 1, maxRiskScore: 8 });
+    expect(statements[0].figures).toEqual(figures);
+  });
+
+  /** A transparency log that accepts every entry. */
+  const logAccepts = (async (_url: string | URL, init?: RequestInit) => ({
+    ok: true,
+    status: 201,
+    json: async () => ({ uuid1: { logIndex: 7, integratedTime: 1700000000, body: Buffer.from(String(init?.body), "utf-8").toString("base64") } }),
+    text: async () => "",
+  })) as unknown as typeof fetch;
+  const signingKey: SigningKey = {
+    privateKey: deployment.privateKey,
+    publicKey: deployment.publicKey,
+    publicKeyPem: deployment.publicKey.export({ type: "spki", format: "pem" }) as string,
+  };
+
+  it("states in what it signs that the chain matches its anchors", async () => {
+    auditLog.rememberCertificate(info.digest as string, info.file as CertificateFile);
+    auditLog.setSubscriber(stamp);
+    auditLog.append(entry);
+    auditLog.append(entry);
+    await new Anchorer(db, auditLog, signingKey, { fetchImpl: logAccepts }).anchorNow();
+
+    const { statements, signStatement } = signer();
+    await render(generateAuditReport(db, range, { ...today, signStatement }));
+    expect(statements).toHaveLength(1);
+    expect(statements[0].anchors).toEqual({ valid: true, checked: 1, inclusionVerified: 0 });
   });
 
   it.each([
@@ -522,8 +564,19 @@ describe("Subscriber certificate in the audit log", () => {
       log.append(entry);
       db.prepare("UPDATE audit_entries SET request_body = 'rewritten' WHERE sequence = 1").run();
     }],
+    ["the chain verifies but no longer matches an anchor of it", async (log: AuditLog) => {
+      log.rememberCertificate(info.digest as string, info.file as CertificateFile);
+      log.setSubscriber(stamp);
+      log.append(entry);
+      log.append(entry);
+      await new Anchorer(db, log, signingKey, { fetchImpl: logAccepts }).anchorNow();
+      // What a chain rewritten from end to end looks like: every hash recomputes,
+      // and the anchor speaks of an entry that is no longer there.
+      db.prepare("UPDATE anchors SET anchored_sequence = 1").run();
+      expect(log.verify().valid).toBe(true);
+    }],
   ])("does not ask for a signature when %s", async (_name, arrange) => {
-    arrange(auditLog);
+    await arrange(auditLog);
     const { statements, signStatement } = signer();
     const pdf = await render(generateAuditReport(db, range, { ...today, signStatement }));
     expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");

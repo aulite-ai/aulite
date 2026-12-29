@@ -7,7 +7,7 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 ### Added
 - **Subscriber certificate.** A certificate issued and signed by Aulite ties an organisation to the signing key of one deployment. Every audit entry records it under the entry hash, and the Art. 12 audit report carries a statement signed by the deployment: a reader can check, without access to the deployment, that the report comes from the deployment Aulite certified for that organisation. A certificate copied elsewhere is not accepted. It unlocks nothing: without one, every feature works the same. See [docs/subscriber-certificate.md](docs/subscriber-certificate.md).
 - `aulite certificate show | request | issue`, the `subscriber.certificate` setting and `AULITE_CERTIFICATE`.
-- **The Art. 12 audit report verifies the audit chain when it is generated** and prints the result. Before, the report described the chain without checking it.
+- **The Art. 12 audit report verifies the audit chain when it is generated**, compares it with every anchor made of it, and prints both results. Before, the report described the chain without checking it and did not show a chain that no longer matched its anchors. A report names a subscriber only when both checks pass.
 - `GET /health` returns `subscriberCertificate` (the status only).
 - `analysis.llmJudge.failClosed`: when on, a triggered judge that gives no verdict (unreachable, timed out, or an unreadable reply) is scored at the `block` threshold. Off by default.
 

@@ -347,7 +347,23 @@ const STATEMENT_CONTEXT = "aulite-report-statement-v1\n";
 
 export const STATEMENT_TYPE = "aulite-report-statement";
 
-/** What a deployment states about a report it generated. */
+/** The headline figures of a report: what its overview and risk distribution print. */
+export interface ReportFigures {
+  totalRequests: number;
+  flaggedRequests: number;
+  blockedRequests: number;
+  passedRequests: number;
+  errorRequests: number;
+  avgRiskScore: number;
+  maxRiskScore: number;
+  riskDistribution: Record<string, number>;
+}
+
+/**
+ * What a deployment states about a report it generated. The signature covers
+ * this statement and nothing else: a figure of the report is signed only if
+ * it is repeated here.
+ */
 export interface ReportStatement {
   type: typeof STATEMENT_TYPE;
   format: 1;
@@ -357,8 +373,16 @@ export interface ReportStatement {
   generatedAt: string;
   /** The audit chain as verified for this report. */
   chain: { valid: boolean; entries: number; headSequence: number; headHash: string };
+  /**
+   * The anchors of the chain, compared with the chain for this report.
+   * `inclusionVerified` counts those whose inclusion in the transparency log
+   * was proven offline; the others are vouched for by the deployment only.
+   */
+  anchors: { valid: boolean; checked: number; inclusionVerified: number };
   /** Audit entries in the period of the report. */
   periodEntries: number;
+  /** The figures of the period as the report prints them in sections 1 and 2. */
+  figures: ReportFigures;
   /** sha256 of each certificate the period's entries were recorded under and that was verified for the report. */
   certificates: string[];
 }
