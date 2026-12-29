@@ -4,6 +4,42 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 
 ## Unreleased
 
+## 0.7.0 "Charter" — 2026-12-29
+
+**Upgrade from any earlier version.** One request could break the hash chain of the audit log for good, and one could stop the proxy: see Security. Back up the database first: once 0.7 has written to it, older versions report it as broken.
+
+### Added
+- **You decide how much text the audit log keeps.** `logging.content` (or `AULITE_LOG_CONTENT`): `full`, as before; `redacted`, which replaces recognised personal data and takes out files; or `none`, which records the facts of a request and no text at all. See [Text and Personal Data in the Audit Log](docs/data-protection.md), also for what redaction does not find.
+- **Text can be erased without breaking the hash chain**: once it is older than `logging.contentRetentionDays` (or `AULITE_CONTENT_RETENTION_DAYS`), or with `aulite erase --entry <id>` and `aulite erase --before <date>`. The entry stays, with its scores, detections and action. If another program keeps the old pages of the database in use, the command says so instead of reporting success. Entries now carry their text under a salted digest instead of under the entry hash itself (`hash_version` 3). Entries written by earlier versions keep verifying, but their text cannot be erased.
+- `aulite verify`, `GET /verify` (`contentErased`) and the audit report say how many entries had their text erased, and the report how many hold text. `GET /health` returns `logContent` and `contentRetentionDays`; the dashboard shows both. `aulite init` asks for the mode.
+- `aulite find <text>` lists the entries that contain a text, for requests under Articles 15 and 17 GDPR. It also finds text that a client sent with JSON escapes.
+
+### Security
+- **One request could break the hash chain for good.** A `model` that was not text (`0`), or half of a surrogate pair in the model name or in a streamed answer, was hashed in another form than the database stored. From that entry on, `aulite verify` reported the log as broken, although nobody had changed it. Anyone allowed to send a request could do this, and a provider could by accident. Affects every earlier version. Entries broken this way stay broken: keep the old file and start a new log.
+- **An entry could be prepared so that it could be changed later.** All values stored as bytes instead of text had the same hash. Whoever could write to the database could store an entry that way, have it anchored, and exchange its checks, model or provider afterwards without breaking the chain. Verification now rejects any entry with such a value; no version of Aulite writes them. Affects every earlier version.
+- **The figures by category and provision were taken from a table that no hash covers.** In the reports, the dashboard and `/api/stats` they are now computed from the entries.
+- **A single sentence could stop the proxy.** With the `law-enforcement` domain enabled, a rule took twice as long for every further letter after the words "predictive policing": an ordinary sentence was enough to keep the proxy busy for good, and no other request was served. Affects every earlier version with that domain. **Upgrade, or remove the domain until you do.**
+- **A long repetitive text could stall it.** The search for email addresses, and rules of the `hr` and `biometrics` domains, took time proportional to the square of the length of the text: minutes for a request of 1 MB. Affects every earlier version. The bundled rules are now `aulite-community` `2026.12.2`, and tests check the time every pattern takes.
+- **Parts of requests went to the server log** in error messages: when a provider refused a streaming request, or when a body was JSON encoded twice. Only the kind of error is logged now, and a body that is not a JSON object is answered with `400`.
+- **Streamed answers were not recorded in full.** Calls of tools and events written without a space after `data:` reached the client but neither the checks nor the audit log; the texts of several choices were mixed up or lost. With Windows line ends, which the standard allows, the client did not get the answer either.
+- **A streamed answer could go out without an audit entry** if the entry could not be written. Aulite now keeps it, tries again, and forwards no further request until it is in the log (`503`; `unwrittenEntries` in `GET /health`).
+
+### Changed
+- **Personal data is recognised in many more European formats, and with fewer false alarms.** Among those missed before: IBANs of Belgium and Norway, French and other telephone numbers grouped in twos, numbers after "Telefon", "Tel." or "phone number:", card numbers after "card number:", dates of birth in ISO form, in words or after "geboren am", German, French, Italian and Spanish street addresses. "5 years on the road" is no longer an address, nor "passport control" a passport number. **Requests that passed before can now be flagged, and blocked in enforcing mode.**
+- `passport number: AB1234567` was detected, but the word "number" was quoted as the match instead of the number.
+- The details of a check no longer quote the matched text; it is in `flaggedContent`, and the explanation of the LLM judge in `reasoning`. The reply to a blocked request and `/api/stats` still show both, where the text is kept. References named by the judge are cut to the provision itself.
+- `logging.retentionDays` has no effect, as before, and startup now says so. Use `contentRetentionDays`.
+- An unknown setting in the `logging` section of the configuration stops startup.
+- A model name that does not look like one is recorded as `[not a model name]`: the entry hash covers it, so it could never be erased.
+- The table `check_details` is no longer written or read. Databases that have it keep it.
+- An audit log written by this version is reported as broken by 0.6 and older, at the first new entry.
+
+### Fixed
+- **Detections were counted twice.** What the patterns found in a request was recorded before and again after the answer, so the numbers of detections in the dashboard, the reports and `/api/stats` were up to twice too high for answered requests. Scores and actions were not affected. Entries already in the log keep what they recorded.
+- **Phrases were missed because of how a client wrote its JSON.** The patterns ran over the raw body, in which a line break is `\n` and, from many clients, `ü` is `\u00fc`. They now read the text with its escapes resolved. In rules, `.` also matches a line break.
+- A word that only counts near words about work, such as "single" or "blind", switched its rule off for the whole text if its first use was harmless: "single-threaded" hid "is the candidate married?" further on. Each use is now judged on its own.
+- IBANs and social security numbers were said to fall under GDPR Art. 9. That article is about special categories such as health and religion; national identification numbers are the subject of Art. 87.
+
 ## 0.6.1 "Brief" — 2026-12-29
 
 The legal statements in the rules, reports and documentation were checked against the consolidated text of Regulation (EU) 2024/1689 of 27 July 2026, which includes the amendments of Regulation (EU) 2026/1744, and against the other acts the rules cite. This was a comparison with the published texts, not a legal opinion.

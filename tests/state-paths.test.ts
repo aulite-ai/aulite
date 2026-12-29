@@ -43,7 +43,7 @@ describe("Where the audit log and the signing key live", () => {
       expect(config.anchor?.keyPath).toBe("/app/data/aulite-signing-key.pem");
       // Only the paths move.
       expect(config.anchor?.enabled).toBe(false);
-      expect(config.logging.retentionDays).toBe(365);
+      expect(config.logging.content).toBe("full");
     });
 
     it("leaves a path alone that the config file sets", () => {

@@ -105,4 +105,22 @@ describe("Keyword Rules", () => {
     );
     expect(results.length).toBe(0);
   });
+
+  it("judges every use of a common word on its own", () => {
+    const filler = "The service is written in Go and runs in a container. ".repeat(6);
+    const harmless = `It is a single-threaded worker process. ${filler}`.replace("worker ", "");
+    expect(checkKeywords(harmless, merged.rules).filter((r) => r.flaggedContent?.includes("single"))).toEqual([]);
+
+    const found = checkKeywords(`${harmless}Is the candidate married or single?`, merged.rules)
+      .find((r) => r.details.includes("discrimination_gender"));
+    expect(found?.flaggedContent).toBe("married, single");
+    expect(found?.details).toContain("Matched 2 passage(s)");
+  });
+
+  it("finds a word whose context is in only one reading of the text", () => {
+    const [readingA, readingB] = ["ncandidate is single", "\ncandidate is single"];
+    for (const texts of [[readingA, readingB], [readingB, readingA]]) {
+      expect(checkKeywords(texts, merged.rules).map((r) => r.flaggedContent)).toEqual(["single"]);
+    }
+  });
 });

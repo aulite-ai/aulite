@@ -4,6 +4,7 @@ import { scoreToLevel } from "./types.js";
 import { checkPii } from "./checks/pii.js";
 import { checkKeywords } from "./checks/keywords.js";
 import { checkLlmJudge, JUDGE_UNUSABLE_CHECK, JUDGE_UNAVAILABLE_CHECK } from "./checks/llm-judge.js";
+import { readings } from "./text.js";
 import { loadRulePacks } from "../rules/loader.js";
 import { logger } from "../utils/logger.js";
 
@@ -17,8 +18,9 @@ export async function runPipeline(
 
   const { rules, prompt } = loadRulePacks(config.analysis.domains, config.analysis.rulesDir);
 
-  const piiResults = checkPii(fullText);
-  const keywordResults = checkKeywords(fullText, rules);
+  const texts = readings(requestText, responseText ?? "");
+  const piiResults = checkPii(texts);
+  const keywordResults = checkKeywords(texts, rules);
   allChecks.push(...piiResults, ...keywordResults);
 
   const level1MaxScore = Math.max(0, ...allChecks.map((c) => c.riskScore).filter(Number.isFinite));

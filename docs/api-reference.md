@@ -18,10 +18,12 @@ OpenAI-compatible chat completions endpoint. Forwards requests to the configured
 
 **Responses:**
 - `200` — proxied successfully
+- `400` — the request body is not a JSON object; it is recorded and not forwarded
 - `403` — blocked by compliance check (enforcing mode)
 - `401` — invalid or missing API key
 - `429` — rate limit exceeded
 - `502` — upstream provider error
+- `503` — the audit log cannot be written, so nothing is forwarded
 
 ### Blocked Response (403)
 
@@ -34,7 +36,7 @@ OpenAI-compatible chat completions endpoint. Forwards requests to the configured
       {
         "check": "keywords",
         "score": 10,
-        "details": "[prohibited_emotion] Matched: \"facial expression analysis\"",
+        "details": "[prohibited_emotion] Matched 1 passage(s). AI Act Art. 5(1)(f) Matched text: \"facial expression analysis\".",
         "articleRef": "AI Act Art. 5(1)(f)"
       }
     ]
@@ -51,13 +53,13 @@ Returns system status.
 ```json
 {
   "status": "ok",
-  "version": "0.3.0",
+  "version": "0.7.0",
   "mode": "advisory",
   "domains": ["hr", "finance"],
   "rulesLoaded": 65,
   "contentPack": {
     "name": "aulite-community",
-    "version": "2026.12.1",
+    "version": "2026.12.2",
     "status": "verified",
     "digest": "9f2c…",
     "manifestDigest": "6e0808fee3cc3200…",
@@ -65,10 +67,15 @@ Returns system status.
   },
   "subscriberCertificate": "none",
   "auditEntries": 1247,
+  "unwrittenEntries": 0,
+  "logContent": "full",
+  "contentRetentionDays": null,
   "auth": true,
   "rateLimit": 60
 }
 ```
+
+`unwrittenEntries` above 0 means that the audit log cannot be written (a full disk, a locked file) and that no request is forwarded until it can.
 
 ### GET /verify
 

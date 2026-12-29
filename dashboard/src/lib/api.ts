@@ -60,6 +60,8 @@ export interface HealthInfo {
   domains: string[];
   rulesLoaded: number;
   auditEntries: number;
+  logContent: "full" | "redacted" | "none";
+  contentRetentionDays: number | null;
   auth: boolean;
   rateLimit: number | null;
 }

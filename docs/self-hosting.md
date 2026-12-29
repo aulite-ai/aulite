@@ -1,6 +1,6 @@
 # Self-Hosting
 
-Aulite runs entirely on your infrastructure. No data leaves your network (except to the AI provider you configure).
+Aulite runs entirely on your infrastructure. Requests leave your network only to the AI provider you configure, and to Anthropic if you enable the LLM judge.
 
 ## Docker
 
@@ -127,7 +127,9 @@ All data stays on your infrastructure:
 - Dashboard → served from the same container
 - Reports → generated on-demand from local data
 
-The only external network calls are to the AI provider you configure. No telemetry, no phone-home, no external dependencies.
+How much of the requests and responses the audit log keeps is up to you: see [Text and Personal Data in the Audit Log](data-protection.md).
+
+The only external network calls are to the AI provider you configure, to Anthropic if you enable the LLM judge, and to the transparency log if you enable anchoring (which sends a hash and a signature, never text). No telemetry, no phone-home.
 
 ## Monitoring
 

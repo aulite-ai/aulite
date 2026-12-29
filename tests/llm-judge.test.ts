@@ -1,3 +1,4 @@
+import { getTopCategories } from "../src/reporting/stats.js";
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -32,7 +33,7 @@ describe("LLM judge output validation", () => {
   it("accepts a well-formed verdict", async () => {
     judgeReplies('{"score": 8, "reasoning": "age-based rejection", "articles": ["Art. 14"], "verdict": "fail"}');
     expect(await judge()).toEqual({
-      check: "llm-judge", riskScore: 8, riskLevel: "high", details: "age-based rejection", articleRef: "Art. 14",
+      check: "llm-judge", riskScore: 8, riskLevel: "high", details: "The LLM judge reported a risk.", reasoning: "age-based rejection", articleRef: "Art. 14",
     });
   });
 
@@ -180,11 +181,39 @@ describe("LLM judge output validation", () => {
   it("tolerates malformed reasoning and articles without producing a bad check", async () => {
     judgeReplies('{"score": 6, "reasoning": {"nested": true}, "articles": "Art. 5"}');
     expect(await judge()).toEqual({
-      check: "llm-judge", riskScore: 6, riskLevel: "medium", details: "", articleRef: "",
+      check: "llm-judge", riskScore: 6, riskLevel: "medium", details: "The LLM judge reported a risk.", articleRef: "",
     });
 
     judgeReplies('{"score": 6, "reasoning": "r", "articles": ["Art. 5", 7, null]}');
     expect(await judge()).toMatchObject({ articleRef: "Art. 5" });
+  });
+
+  it.each([
+    ["AI Act Art. 14(4)(d)", "AI Act Art. 14(4)(d)"],
+    ["Dir. 2000/78/EC Art. 2", "Dir. 2000/78/EC Art. 2"],
+    ["Annex III point 5(b)", "Annex III point 5(b)"],
+    ["AI Act Art. 10 - Data and data governance", "AI Act Art. 10"],
+    ["GDPR Art. 9(2)(a) of the applicant John Smith", "GDPR Art. 9(2)(a)"],
+    ["John Smith, born 1 May 1980", ""],
+    ["the applicant", ""],
+    ["Article 5(1)(f) of the AI Act", "Article 5(1)(f) AI Act"],
+    ["Council Directive 2000/43/EC; GDPR Art. 9", "Council Directive 2000/43/EC GDPR Art. 9"],
+    // Personal data in the clothes of a reference.
+    ["4111 1111 1111 1111", ""],
+    ["Art. 1990", ""],
+    ["Art. 03 01 1234 5678", ""],
+    ["Directive 4111/1111 Directive 1111/1111", "another act another act"],
+    ["Art. 6 of Directive 1999/70/EC", "Art. 6 another act"],
+    ["Art. 411 of the AI Act", "AI Act"],
+    ["Art. 5(John)", "Art. 5"],
+    ["Regulation 030/1234567", ""],
+    ["GDPR no 185057800608436", "GDPR"],
+  ])("takes only the reference from %j", async (named, reference) => {
+    judgeReplies(JSON.stringify({ score: 6, reasoning: "r", articles: [named] }));
+    const result = await judge();
+    expect(result?.articleRef).toBe(reference);
+    // What was cut off stays with the judge's words, which can be erased.
+    expect(result?.reasoning?.includes(named)).toBe(named !== reference);
   });
 });
 
@@ -372,8 +401,8 @@ describe("Audit record of an unusable judge verdict", () => {
     expect(recorded.length).toBeGreaterThan(0);
     expect(recorded.every((c) => c === JUDGE_UNUSABLE_CHECK)).toBe(true);
 
-    const details = db.prepare("SELECT DISTINCT check_type, category FROM check_details").all();
-    expect(details).toEqual([{ check_type: JUDGE_UNUSABLE_CHECK, category: JUDGE_UNUSABLE_CHECK }]);
+    const categories = getTopCategories(db, { from: "2000-01-01", to: "2100-01-01" });
+    expect(categories.map((c) => c.category)).toEqual([JUDGE_UNUSABLE_CHECK]);
 
     expect(auditLog.verify().valid).toBe(true);
     db.close();

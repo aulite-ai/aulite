@@ -1,5 +1,7 @@
 import type { AuliteConfig } from "../config/types.js";
 import { buildUpstreamRequest, UPSTREAM_TIMEOUT_MS } from "./provider.js";
+import { SseParser, StreamedAnswer, type SseEvent } from "./sse.js";
+import { ProxyError } from "../utils/errors.js";
 import { logger } from "../utils/logger.js";
 
 export interface StreamForwardResult {
@@ -7,6 +9,20 @@ export interface StreamForwardResult {
   provider: string;
   model: string | null;
   contentPromise: Promise<string>;
+}
+
+/**
+ * The type or code an error reply carries. Only that goes to the server log: the
+ * message can quote the request.
+ */
+function errorType(body: string): string {
+  try {
+    const { type, code } = (JSON.parse(body) as { error?: { type?: unknown; code?: unknown } }).error ?? {};
+    const name = [type, code].find((v): v is string => typeof v === "string" && /^[\w.-]{1,64}$/.test(v));
+    return name ? ` (${name})` : "";
+  } catch {
+    return "";
+  }
 }
 
 export async function forwardStreamingRequest(
@@ -29,54 +45,55 @@ export async function forwardStreamingRequest(
 
   if (!response.ok || !response.body) {
     const text = await response.text();
-    throw new Error(`Upstream error ${response.status}: ${text}`);
+    throw new ProxyError(`Upstream error ${response.status}${errorType(text)}`);
   }
 
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   const needsTransform = upstream.format === "anthropic";
 
-  let accumulatedContent = "";
+  const answer = new StreamedAnswer();
   let resolveContent: (content: string) => void;
   const contentPromise = new Promise<string>((resolve) => { resolveContent = resolve; });
   let messageId = `chatcmpl-${Date.now()}`;
+  const reader = response.body.getReader();
 
   const transformedStream = new ReadableStream<Uint8Array>({
     async start(controller) {
-      const reader = response.body!.getReader();
-      let buffer = "";
+      const parser = new SseParser();
+      const read = (events: SseEvent[]): void => {
+        for (const event of events) {
+          if (!needsTransform) {
+            answer.add(event.data);
+            continue;
+          }
+          const result = transformAnthropicEvent(event, messageId, upstream.model);
+          if (result.id) messageId = result.id;
+          if (result.text) answer.addText(result.text);
+          if (result.output) controller.enqueue(encoder.encode(result.output));
+        }
+      };
 
       try {
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
-
-          buffer += decoder.decode(value, { stream: true });
-          const events = buffer.split("\n\n");
-          buffer = events.pop() ?? "";
-
-          for (const event of events) {
-            if (!event.trim()) continue;
-
-            if (needsTransform) {
-              const result = transformAnthropicEvent(event, messageId, upstream.model);
-              if (result.output) controller.enqueue(encoder.encode(result.output));
-              if (result.text) accumulatedContent += result.text;
-              if (result.id) messageId = result.id;
-            } else {
-              controller.enqueue(encoder.encode(event + "\n\n"));
-              const text = extractContent(event);
-              if (text) accumulatedContent += text;
-            }
-          }
+          // Recorded first: what cannot be delivered is noted, never the reverse.
+          read(parser.push(decoder.decode(value, { stream: true })));
+          if (!needsTransform) controller.enqueue(value);
         }
+        read(parser.push(decoder.decode()));
+        read(parser.end());
 
         if (needsTransform) controller.enqueue(encoder.encode("data: [DONE]\n\n"));
         controller.close();
-        resolveContent!(accumulatedContent);
       } catch (err) {
+        if (!needsTransform) read(parser.end());
         controller.error(err);
-        resolveContent!(accumulatedContent);
+        // The client is gone, or the provider is: either way nobody reads on.
+        reader.cancel().catch(() => {});
+      } finally {
+        resolveContent(answer.toString());
       }
     },
   });
@@ -90,24 +107,14 @@ export async function forwardStreamingRequest(
 }
 
 function transformAnthropicEvent(
-  event: string,
+  { event, data }: SseEvent,
   messageId: string,
   model: string | null,
 ): { output?: string; text?: string; id?: string } {
-  let eventType = "";
-  let data = "";
-
-  for (const line of event.split("\n")) {
-    if (line.startsWith("event: ")) eventType = line.slice(7).trim();
-    else if (line.startsWith("data: ")) data = line.slice(6);
-  }
-
-  if (!data) return {};
-
   try {
     const parsed = JSON.parse(data);
 
-    switch (eventType) {
+    switch (event) {
       case "message_start": {
         const id = parsed.message?.id ?? messageId;
         return { output: sseChunk(id, model, { role: "assistant" }, null), id };
@@ -137,14 +144,4 @@ function sseChunk(id: string, model: string | null, delta: Record<string, string
     model: model ?? "unknown",
     choices: [{ index: 0, delta, finish_reason: finishReason }],
   })}\n\n`;
-}
-
-function extractContent(event: string): string | null {
-  for (const line of event.split("\n")) {
-    if (!line.startsWith("data: ")) continue;
-    const data = line.slice(6);
-    if (data === "[DONE]") return null;
-    try { return JSON.parse(data).choices?.[0]?.delta?.content ?? null; } catch { return null; }
-  }
-  return null;
 }

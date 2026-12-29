@@ -149,6 +149,21 @@ describe("Entry hash coverage", () => {
       '{"messages":[]}', '{"ok":true}', "openai", "gpt-4", 7, "high", "warn", "[]", '["hr"]', '{"name":"aulite-community"}');
   }
 
+  /** An entry exactly as 0.6.1 wrote it: hash format 2, with the bodies and the matched text under the hash. */
+  function insertEntryFrom06(target: Database.Database): void {
+    const checks = [{
+      check: "keywords", riskScore: 7, riskLevel: "high",
+      details: '[proxy_age] Matched pattern: "too old". Dir. 2000/78/EC', flaggedContent: "too old", articleRef: "Dir. 2000/78/EC",
+    }];
+    target.prepare(`
+      INSERT INTO audit_entries (id, sequence, timestamp, prev_hash, entry_hash, request_body, response_body,
+        provider, model, risk_score, risk_level, action_taken, checks_json, domains, content_pack, hash_version)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run("82e4452a-8bf8-48d7-875c-59a24f1c987f", 1, "2026-12-29T15:05:22.596Z", "0",
+        "3538f5e9167387113f95b0d016e1741c74cd7399d19497ca745e28fba9fe0b5c", '{"messages":[]}', '{"ok":true}',
+        "openai", "gpt-4", 7, "high", "warn", JSON.stringify(checks), '["hr"]', '{"name":"aulite-community"}', 2);
+  }
+
   beforeEach(() => {
     db = initDatabase(":memory:");
     auditLog = new AuditLog(db);
@@ -156,6 +171,28 @@ describe("Entry hash coverage", () => {
 
   afterEach(() => {
     db.close();
+  });
+
+  it("still verifies and continues a chain written by 0.6", () => {
+    insertEntryFrom06(db);
+    const log = new AuditLog(db);
+    log.append(entry);
+    expect(log.verify()).toEqual({ valid: true, entriesChecked: 2 });
+  });
+
+  it.each([
+    ["request_body", "rewritten"],
+    ["domains", "[]"],
+    ["hash_version", null],
+    ["hash_version", ENTRY_HASH_VERSION],
+    // Columns 0.6 did not have: a value there was added later and would be shown as evidence.
+    ["check_texts", '[{"flaggedContent":"planted"}]'],
+    ["content_mode", "none"],
+    ["content_erased_at", "2026-12-30T00:00:00.000Z"],
+  ])("detects a changed %s in an entry written by 0.6", (column, value) => {
+    insertEntryFrom06(db);
+    db.prepare(`UPDATE audit_entries SET ${column} = ?`).run(value);
+    expect(new AuditLog(db).verify()).toMatchObject({ valid: false, brokenAt: 1 });
   });
 
   it("stores the hash format with each new entry", () => {
@@ -199,7 +236,7 @@ describe("Entry hash coverage", () => {
   it("reports an entry in an unknown hash format as broken", () => {
     auditLog.append(entry);
     auditLog.append(entry);
-    db.prepare("UPDATE audit_entries SET hash_version = 3 WHERE sequence = 2").run();
+    db.prepare("UPDATE audit_entries SET hash_version = ? WHERE sequence = 2").run(ENTRY_HASH_VERSION + 1);
     expect(auditLog.verify()).toEqual({ valid: false, brokenAt: 2, entriesChecked: 2 });
   });
 

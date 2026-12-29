@@ -3,7 +3,7 @@
 <img src="docs/banner.jpg" alt="Aulite — EU AI Act Compliance Proxy" width="100%" />
 
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-346%20passing-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/tests-694%20passing-brightgreen.svg)]()
 [![Docker Pulls](https://img.shields.io/docker/pulls/el1ght/aulite.svg?logo=docker&logoColor=white)](https://hub.docker.com/r/el1ght/aulite)
 [![Docker Size](https://img.shields.io/docker/image-size/el1ght/aulite/latest?logo=docker&logoColor=white&label=image)](https://hub.docker.com/r/el1ght/aulite)
 [![Node](https://img.shields.io/badge/node-%3E%3D22-339933.svg?logo=node.js&logoColor=white)]()
@@ -81,7 +81,7 @@ Open `http://localhost:3000` for the dashboard.
 **Analysis Pipeline**
 
 - 143 keyword rules across all 8 EU AI Act Annex III high-risk categories
-- 11 EU-specific PII patterns (IBAN, BSN, NIR, national IDs)
+- 11 patterns for personal data in European formats (IBAN, telephone, dates of birth, addresses, identity numbers)
 - Context-aware matching — "single-threaded" won't trigger, "is the candidate single?" will
 - Optional LLM Judge for deeper semantic analysis
 - < 5ms overhead for deterministic checks
@@ -106,7 +106,8 @@ Base rules (Art. 5 prohibitions, GDPR Art. 9) are always active.
 - SHA-256 hash chain — each entry contains the hash of the previous entry
 - Tamper-evident log in SQLite, kept on your own disk
 - Verifiable at any time via `/verify` endpoint
-- Entries are kept until you delete them (Arts. 19 and 26(6) require at least 6 months)
+- You choose how much text it keeps: everything, everything but recognised personal data, or none
+- Text can be erased, by age or by request, and the chain still verifies ([details](docs/data-protection.md))
 
 **Reports**
 
@@ -177,6 +178,7 @@ npm run build        # production build
 - [Documentation](docs/)
 - [Configuration](docs/configuration.md)
 - [API Reference](docs/api-reference.md)
+- [Text and Personal Data in the Audit Log](docs/data-protection.md)
 - [Content Packs](docs/content-packs.md)
 - [Subscriber Certificate](docs/subscriber-certificate.md)
 - [Changelog](CHANGELOG.md) · [Versioning](RELEASING.md)

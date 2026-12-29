@@ -1,5 +1,7 @@
 import type Database from "better-sqlite3";
 import { parseContentPackStamp } from "../rules/content-pack.js";
+import { describeCheck } from "../analysis/types.js";
+import { withCheckTexts } from "../logging/entry-content.js";
 import {
   checkCertificate, parseSubscriberStamp,
   type CheckOptions, type SubscriberCertificate, type SubscriberStamp,
@@ -93,19 +95,38 @@ export function getOverviewStats(db: Database.Database, range: DateRange): Overv
   };
 }
 
+/**
+ * The checks of the entries of a period, one row each. They are read from the
+ * entries, where the hash covers them. Versions before 0.7 also wrote them to a
+ * table of their own, `check_details`, which nothing protects.
+ */
+const CHECKS = `
+  SELECT
+    CASE WHEN details LIKE '[_%]%' THEN substr(details, 2, instr(details, ']') - 2) ELSE name END as category,
+    score,
+    articleRef
+  FROM (
+    SELECT
+      json_extract(item.value, '$.check') as name,
+      json_extract(item.value, '$.details') as details,
+      json_extract(item.value, '$.riskScore') as score,
+      json_extract(item.value, '$.articleRef') as articleRef
+    FROM audit_entries, json_each(CASE WHEN json_valid(checks_json) THEN checks_json ELSE '[]' END) as item
+    WHERE timestamp >= @from AND timestamp <= @to AND checks_json <> '[]'
+  )
+`;
+
 export function getTopCategories(db: Database.Database, range: DateRange, limit = 20): CategoryStat[] {
   return db.prepare(`
     SELECT
-      cd.category,
+      category,
       COUNT(*) as count,
-      ROUND(AVG(cd.risk_score), 2) as avgScore,
-      MAX(cd.risk_score) as maxScore,
-      cd.article_ref as articleRef
-    FROM check_details cd
-    JOIN audit_entries ae ON cd.audit_entry_id = ae.id
-    WHERE ae.timestamp >= @from AND ae.timestamp <= @to
-    GROUP BY cd.category
-    ORDER BY count DESC
+      ROUND(AVG(score), 2) as avgScore,
+      MAX(score) as maxScore,
+      articleRef
+    FROM (${CHECKS})
+    GROUP BY category
+    ORDER BY count DESC, category
     LIMIT @limit
   `).all({ from: range.from, to: range.to, limit }) as CategoryStat[];
 }
@@ -143,28 +164,55 @@ export function getProviderStats(db: Database.Database, range: DateRange): Provi
 export function getTopArticleViolations(db: Database.Database, range: DateRange, limit = 15): Array<{ articleRef: string; count: number; avgScore: number }> {
   return db.prepare(`
     SELECT
-      cd.article_ref as articleRef,
+      articleRef,
       COUNT(*) as count,
-      ROUND(AVG(cd.risk_score), 2) as avgScore
-    FROM check_details cd
-    JOIN audit_entries ae ON cd.audit_entry_id = ae.id
-    WHERE ae.timestamp >= @from AND ae.timestamp <= @to
-      AND cd.article_ref IS NOT NULL
-    GROUP BY cd.article_ref
-    ORDER BY count DESC
+      ROUND(AVG(score), 2) as avgScore
+    FROM (${CHECKS})
+    WHERE articleRef <> ''
+    GROUP BY articleRef
+    ORDER BY count DESC, articleRef
     LIMIT @limit
   `).all({ from: range.from, to: range.to, limit }) as Array<{ articleRef: string; count: number; avgScore: number }>;
 }
 
 export function getIncidents(db: Database.Database, range: DateRange): IncidentRecord[] {
-  return db.prepare(`
+  const rows = db.prepare(`
     SELECT id, timestamp, risk_score as riskScore, risk_level as riskLevel,
-           action_taken as actionTaken, provider, model, domains, checks_json as checksJson
+           action_taken as actionTaken, provider, model, domains, checks_json as checksJson,
+           check_texts as checkTexts
     FROM audit_entries
     WHERE timestamp >= @from AND timestamp <= @to
       AND (action_taken = 'block' OR risk_score >= 7)
     ORDER BY timestamp DESC
-  `).all({ from: range.from, to: range.to }) as IncidentRecord[];
+  `).all({ from: range.from, to: range.to }) as Array<IncidentRecord & { checkTexts: string | null }>;
+
+  // The quoted text is stored apart from the checks. Entries without any, among
+  // them all entries written before 0.7, are returned as stored.
+  return rows.map(({ checkTexts, ...row }) => checkTexts === null ? row : {
+    ...row,
+    checksJson: JSON.stringify(
+      withCheckTexts(row.checksJson, checkTexts).map((c) => ({ ...c, details: describeCheck(c) })),
+    ),
+  });
+}
+
+export interface ContentUsage {
+  /** Null for entries written before 0.7, which hold the full text. */
+  mode: string | null;
+  entries: number;
+  /** How many of them had their text erased later. */
+  erased: number;
+}
+
+/** How much of the text of the interactions the entries of a period hold. */
+export function getContentUsage(db: Database.Database, range: DateRange): ContentUsage[] {
+  return db.prepare(`
+    SELECT content_mode as mode, COUNT(*) as entries, COUNT(content_erased_at) as erased
+    FROM audit_entries
+    WHERE timestamp >= @from AND timestamp <= @to
+    GROUP BY content_mode
+    ORDER BY entries DESC
+  `).all({ from: range.from, to: range.to }) as ContentUsage[];
 }
 
 export interface ContentPackUsage {

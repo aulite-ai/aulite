@@ -27,6 +27,13 @@ CREATE TABLE IF NOT EXISTS audit_entries (
   content_pack    TEXT,
   subscriber      TEXT,
 
+  -- The text of the interaction, apart from the bodies above: see entry-content.ts
+  check_texts       TEXT,
+  content_mode      TEXT,
+  content_digest    TEXT,
+  content_salt      TEXT,
+  content_erased_at TEXT,
+
   hash_version    INTEGER
 );
 
@@ -36,23 +43,6 @@ CREATE INDEX IF NOT EXISTS idx_action ON audit_entries(action_taken);
 CREATE INDEX IF NOT EXISTS idx_sequence ON audit_entries(sequence);
 CREATE INDEX IF NOT EXISTS idx_risk_score ON audit_entries(risk_score);
 CREATE INDEX IF NOT EXISTS idx_provider_model ON audit_entries(provider, model);
-
--- Normalized check details for efficient dashboard queries
-CREATE TABLE IF NOT EXISTS check_details (
-  id              INTEGER PRIMARY KEY AUTOINCREMENT,
-  audit_entry_id  TEXT NOT NULL,
-  check_type      TEXT NOT NULL,
-  category        TEXT NOT NULL,
-  risk_score      REAL NOT NULL,
-  article_ref     TEXT,
-  flagged_content TEXT,
-  FOREIGN KEY (audit_entry_id) REFERENCES audit_entries(id)
-);
-
-CREATE INDEX IF NOT EXISTS idx_check_entry ON check_details(audit_entry_id);
-CREATE INDEX IF NOT EXISTS idx_check_category ON check_details(category);
-CREATE INDEX IF NOT EXISTS idx_check_type ON check_details(check_type);
-CREATE INDEX IF NOT EXISTS idx_check_score ON check_details(risk_score);
 
 CREATE TABLE IF NOT EXISTS anchors (
   id                    TEXT PRIMARY KEY,
@@ -92,6 +82,11 @@ const MIGRATIONS = [
   "ALTER TABLE audit_entries ADD COLUMN content_pack TEXT",
   "ALTER TABLE audit_entries ADD COLUMN hash_version INTEGER",
   "ALTER TABLE audit_entries ADD COLUMN subscriber TEXT",
+  "ALTER TABLE audit_entries ADD COLUMN check_texts TEXT",
+  "ALTER TABLE audit_entries ADD COLUMN content_mode TEXT",
+  "ALTER TABLE audit_entries ADD COLUMN content_digest TEXT",
+  "ALTER TABLE audit_entries ADD COLUMN content_salt TEXT",
+  "ALTER TABLE audit_entries ADD COLUMN content_erased_at TEXT",
   "ALTER TABLE anchors ADD COLUMN inclusion_proof_json TEXT",
   "ALTER TABLE anchors ADD COLUMN checkpoint TEXT",
   "ALTER TABLE anchors ADD COLUMN signed_entry_timestamp TEXT",
@@ -104,6 +99,8 @@ export function initDatabase(dbPath: string): Database.Database {
   db.pragma("journal_mode = WAL");
   db.pragma("synchronous = NORMAL");
   db.pragma("foreign_keys = ON");
+  // Overwrite what is erased with zeros instead of leaving it in free space.
+  db.pragma("secure_delete = ON");
 
   db.exec(SCHEMA_SQL);
 

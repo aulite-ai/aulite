@@ -1,4 +1,5 @@
 import type { AuliteConfig, ProviderConfig } from "../config/types.js";
+import { ProxyError } from "../utils/errors.js";
 
 export const ANTHROPIC_API_VERSION = "2023-06-01";
 export const UPSTREAM_TIMEOUT_MS = 120_000;
@@ -37,26 +38,31 @@ function getFormat(providerName: string): ApiFormat {
   return providerName === "anthropic" ? "anthropic" : "openai";
 }
 
+/** The request as an object, or null if the body is not a JSON object. */
+export function parseRequest(requestBody: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(requestBody);
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null;
+  } catch {
+    return null;
+  }
+}
+
 export function buildUpstreamRequest(
   requestBody: string,
   config: AuliteConfig,
   stream: boolean,
 ): UpstreamRequest {
-  let parsed: Record<string, unknown> = {};
-  let model: string | null = null;
-  try {
-    parsed = JSON.parse(requestBody);
-    model = (parsed.model as string) ?? null;
-  } catch {
-    // non-JSON passthrough
-  }
+  const parsed = parseRequest(requestBody);
+  if (!parsed) throw new ProxyError("The request body is not a JSON object");
+  const model = typeof parsed.model === "string" ? parsed.model : null;
 
   const providerName = detectProvider(model, config);
   const providerConfig = config.provider[providerName as keyof typeof config.provider] as ProviderConfig | undefined;
 
   if (!providerConfig) {
-    throw new Error(
-      `No provider configured for model "${model ?? "unknown"}". ` +
+    throw new ProxyError(
+      `No provider configured for the requested model. ` +
       `Set ${providerName.toUpperCase()}_API_KEY or configure provider.${providerName} in config.`,
     );
   }

@@ -183,8 +183,10 @@ export function loadRulePacks(domains: string[], rulesDir?: string): MergedRules
     allRules.push(...pack.rules);
   }
 
+  // "s": the checks read a body with its line breaks resolved, and a phrase
+  // with a gap in it (`.{0,200}`) can go over the end of a line.
   const compiled = allRules.map((rule) => ({
-    regex: new RegExp(rule.pattern, "gi"),
+    regex: new RegExp(rule.pattern, "gis"),
     rule,
   }));
 

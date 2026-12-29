@@ -8,6 +8,13 @@ export interface AzureProviderConfig extends ProviderConfig {
   apiVersion?: string;
 }
 
+/**
+ * How much of the interaction the audit log keeps: everything, everything but
+ * the personal data the patterns find, or no text at all.
+ */
+export const LOG_CONTENT_MODES = ["full", "redacted", "none"] as const;
+export type LogContentMode = (typeof LOG_CONTENT_MODES)[number];
+
 export interface AuliteConfig {
   server: {
     port: number;
@@ -58,7 +65,12 @@ export interface AuliteConfig {
   };
   logging: {
     database: string;
-    retentionDays: number;
+    /** Text of the interactions in the audit log. Default: full. */
+    content?: LogContentMode;
+    /** Erase the text of entries older than this many days. Unset: it is kept. */
+    contentRetentionDays?: number;
+    /** @deprecated Never had an effect, and has none now. See `contentRetentionDays`. */
+    retentionDays?: number;
   };
 }
 
@@ -92,6 +104,6 @@ export const DEFAULT_CONFIG: AuliteConfig = {
   },
   logging: {
     database: "./aulite-audit.db",
-    retentionDays: 365,
+    content: "full",
   },
 };

@@ -1,7 +1,7 @@
 {
   "name": "aulite",
-  "version": "0.6.1",
-  "codename": "Brief",
+  "version": "0.7.0",
+  "codename": "Charter",
   "private": true,
   "type": "module",
   "description": "EU AI Act compliance proxy for AI systems — real-time monitoring, audit trail, and reporting",

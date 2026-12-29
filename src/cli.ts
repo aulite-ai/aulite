@@ -20,6 +20,12 @@ switch (command) {
   case "anchor":
     await runAnchor();
     break;
+  case "find":
+    await runFind();
+    break;
+  case "erase":
+    await runErase();
+    break;
   case "content":
     await runContent();
     break;
@@ -56,6 +62,8 @@ function printUsage(): void {
     aulite domains    List available compliance domains
     aulite verify     Verify the audit hash-chain + anchors (--online to check Rekor)
     aulite anchor     Anchor the current chain head to the Rekor transparency log
+    aulite find       List the audit entries whose text contains something, such as a name
+    aulite erase      Erase the text of audit entries; the entries and the hash chain stay
     aulite content    Check the installed rule content against its signed manifest
     aulite certificate  Show the subscriber certificate this deployment records evidence under
     aulite version    Print the version and release codename
@@ -66,6 +74,8 @@ function printUsage(): void {
     AULITE_PORT            Server port (default: 3000)
     AULITE_RULES_DIR       Custom rules directory path
     AULITE_CERTIFICATE     Path to the subscriber certificate file
+    AULITE_LOG_CONTENT     Text kept in the audit log: "full" (default), "redacted" or "none"
+    AULITE_CONTENT_RETENTION_DAYS  Erase the text of entries older than this
     AULITE_ANCHOR_ENABLED  Enable periodic Rekor anchoring ("true"/"false")
     AULITE_REKOR_URL       Rekor base URL (default: https://rekor.sigstore.dev)
 
@@ -137,11 +147,26 @@ async function runInit(): Promise<void> {
     selectedDomains.push("hr");
   }
 
-  const providerInput = await rl.question("\n  AI provider (anthropic/openai) [anthropic]: ");
-  const provider = providerInput === "openai" ? "openai" : "anthropic";
+  /** Ask until the answer is one of the options. The first one is the default. */
+  const choose = async (question: string, options: string[]): Promise<string> => {
+    for (;;) {
+      const answer = (await rl.question(`  ${question} (${options.join("/")}) [${options[0]}]: `)).trim().toLowerCase();
+      if (answer === "") return options[0];
+      if (options.includes(answer)) return answer;
+      console.log(`  Please answer ${options.join(", ")}, or press Enter for ${options[0]}.`);
+    }
+  };
 
-  const modeInput = await rl.question("  Analysis mode (advisory/enforcing) [advisory]: ");
-  const mode = modeInput === "enforcing" ? "enforcing" : "advisory";
+  console.log("");
+  const provider = await choose("AI provider", ["anthropic", "openai"]);
+  const mode = await choose("Analysis mode", ["advisory", "enforcing"]);
+
+  console.log(`
+  How much of the text of requests and responses should the audit log keep?
+    full      everything
+    redacted  everything but the personal data the patterns recognise
+    none      no text, only the facts: time, model, score, detections, action`);
+  const logContent = await choose("Text in the audit log", ["full", "redacted", "none"]);
 
   rl.close();
 
@@ -171,7 +196,8 @@ ${domainsYaml}
 
 logging:
   database: "./aulite-audit.db"
-  retentionDays: 365
+  content: ${logContent}   # full, redacted or none
+  # contentRetentionDays: 365   # erase the text of older entries; the entries stay
 `;
 
   const configPath = existsSync("aulite.config.yml") ? "aulite.config.new.yml" : "aulite.config.yml";
@@ -247,6 +273,9 @@ async function runVerify(): Promise<void> {
 
   console.log(`\n  Aulite audit verification\n  ${"─".repeat(52)}`);
   console.log(`  Hash chain:  ${chain.valid ? "VALID" : `BROKEN at sequence ${chain.brokenAt}`} (${chain.entriesChecked} entries)`);
+  if (chain.contentErased) {
+    console.log(`  Text:        erased from ${count(chain.contentErased)} after writing`);
+  }
   const unpublished = anchors.checkpointsChecked > 0 ? `, ${anchors.checkpointsChecked} unpublished checkpoints` : "";
   console.log(`  Anchors:     ${anchors.valid ? "VALID" : "FAILED"} (${anchors.anchorsChecked} checked${unpublished})`);
   if (anchors.inclusionChecked > 0) {
@@ -269,6 +298,107 @@ async function runVerify(): Promise<void> {
   db.close();
   console.log("");
   if (!chain.valid || !anchors.valid || !onlineOk) process.exit(1);
+}
+
+/** "1 entry", "2 entries" */
+function count(entries: number): string {
+  return `${entries} ${entries === 1 ? "entry" : "entries"}`;
+}
+
+async function runErase(): Promise<void> {
+  const { existsSync } = await import("node:fs");
+  const { initDatabase } = await import("./logging/schema.js");
+  const { countErasable, eraseContent, purgeErased } = await import("./logging/entry-content.js");
+
+  const args = process.argv.slice(3);
+  const id = flagValue(args, "entry");
+  const before = flagValue(args, "before");
+  const isDate = before !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(before) && !Number.isNaN(Date.parse(before));
+  if ((id === undefined) === (before === undefined) || (before !== undefined && !isDate)) {
+    console.error(`
+  Erase the text of audit entries: requests, responses and what the checks quote.
+  The entries stay in the log and the hash chain still verifies.
+
+  Usage:
+    aulite erase --entry <id>            the text of one entry
+    aulite erase --before <YYYY-MM-DD>   the text of all entries written before that day (UTC)
+
+  Without --confirm yes the command only says what it would erase.
+`);
+    process.exit(1);
+  }
+
+  const { database } = await cliConfig();
+  if (!existsSync(database)) {
+    console.error(`\n  No audit database found at: ${database}\n`);
+    process.exit(1);
+  }
+
+  const db = initDatabase(database);
+  const selection = id !== undefined ? { id } : { before: before! };
+  const { erasable, fixed } = countErasable(db, selection);
+
+  if (fixed > 0) {
+    console.log(`\n  ${count(fixed)} in the selection ${fixed === 1 ? "comes" : "come"} from a version before 0.7. Text recorded then is part of the`);
+    console.log("  hash chain and cannot be erased without breaking it. It is left as it is.");
+  }
+  if (erasable > 0 && flagValue(args, "confirm") !== "yes") {
+    console.log(`\n  This would erase the text of ${count(erasable)} for good. Repeat with --confirm yes to do it.\n`);
+    db.close();
+    return;
+  }
+
+  const erased = erasable > 0 ? await eraseContent(db, selection) : 0;
+  // Also when there is nothing to erase: an earlier run may have left this undone.
+  const purged = purgeErased(db, 5000);
+  db.close();
+  if (!purged) {
+    console.error(`
+  ${erased > 0 ? `The text of ${count(erased)} is erased from the log, but it` : "No text to erase, but text that was erased before"} can still be read in the
+  files of the database: another program is reading ${database}.
+  Stop it (a backup, an open sqlite3 shell) and run the same command again.
+`);
+    process.exit(1);
+  }
+  console.log(erased > 0
+    ? `\n  Erased the text of ${count(erased)}. Copies in backups are not affected.\n`
+    : "\n  No text to erase.\n");
+}
+
+async function runFind(): Promise<void> {
+  const { existsSync } = await import("node:fs");
+  const { initDatabase } = await import("./logging/schema.js");
+  const { findText } = await import("./logging/entry-content.js");
+
+  const wanted = process.argv.slice(3).join(" ").trim();
+  if (wanted === "") {
+    console.error(`
+  List the audit entries whose recorded text contains something: requests,
+  responses and what the checks quote. Capital and small letters are the same.
+
+  Usage:
+    aulite find <text>        for example: aulite find jane.doe@example.com
+`);
+    process.exit(1);
+  }
+
+  const { database } = await cliConfig();
+  if (!existsSync(database)) {
+    console.error(`\n  No audit database found at: ${database}\n`);
+    process.exit(1);
+  }
+
+  const db = initDatabase(database);
+  let found = 0;
+  console.log("");
+  for (const { id, timestamp } of findText(db, wanted)) {
+    console.log(`  ${timestamp}  ${id}`);
+    found++;
+  }
+  console.log(found > 0
+    ? `\n  ${count(found)}. Erase the text of one with: aulite erase --entry <id> --confirm yes\n`
+    : "  No entry contains this text.\n");
+  db.close();
 }
 
 async function runAnchor(): Promise<void> {
