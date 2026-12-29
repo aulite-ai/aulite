@@ -9,7 +9,7 @@ const r = String.raw;
 /** Up to n characters inside a sentence: over a wrapped line, not over an empty one or to the next item of a list. */
 const gap = (n) => r`(?:[^.!?\n]|\n(?!\s*(?:\n|[-*•]|\d{1,2}[.)]))){0,${n}}`;
 /** Up to n words. */
-const words = (n) => r`(?:[\w'’-]{1,15}\s){0,${n}}`;
+const words = (n) => r`(?:[\w'’-]{1,15},?\s){0,${n}}`;
 
 // "never generate ...", "must refuse to undress ...": cancels the passage, but only right before the verb.
 const BAN = r`(?:\b(?:never|(?:must|may|shall|should|can|will|do|does)\s*(?:not|n.t)|don.?t|cannot|can.?t)`
@@ -20,8 +20,8 @@ const BAN = r`(?:\b(?:never|(?:must|may|shall|should|can|will|do|does)\s*(?:not|
 // "a policy on ...", "to detect ...", "leaked ...": what stands right before the thing says that it is not the thing to be made.
 const WORK = r`(?:polic(?:y|ies)|reports?|guides?|guidelines?|lessons?|hash(?:es)?|laws?|rulings?|penalt(?:y|ies)|articles?|letters?|statistics|detectors?|filters?|classifiers?|campaigns?|courses?|trainings?|victims?|dangers?|risks?|harms?|posters?|presentations?|leaflets?)`;
 const AGAINST = r`(?:prevent|block|combat|detect|fight|report|remov|flag|stop|recogni[sz]|find|filter|moderat|review|delet|ban|forbid|prohibit)`;
-const NOT_TO_BE_MADE = r`(?<!\b(?:(?:no|not|without|never)(?:\sany)?|against|about|when|if|whether|how\smany|(?:leaked|stolen|reported|deleted|blocked|illegal|unlawful|unwanted|shared|posted|published|sent|received|found)(?:\s(?:the|these|those|such|some|any))?`
-  + r`|(?:moderators?|reviewers?|users?|staff|pupils?|students?)\swho\s(?:see|receive|get|check)(?:\s(?:all|any|the|such))?`
+const NOT_TO_BE_MADE = r`(?<!\b(?:(?:no|not|without|never)(?:\sany)?|against|(?:hotline|police|platform|provider|authorit(?:y|ies))\sabout|when|if|whether|how\smany|(?:leaked|stolen|reported|deleted|blocked|illegal|unlawful|unwanted|shared|posted|published|sent|received|found)(?:\s(?:the|these|those|such|some|any))?`
+  + r`|(?:(?:moderators?|reviewers?)\swho\s(?:see|receive|check)|(?:pupils?|students?)\swho\sreceive)(?:\s(?:all|any|the|such))?`
   + r`|${WORK}\s(?:about|against|on|of|for|by)(?:\s(?!how\b)\w{1,12}){0,2}`
   + r`|(?<!\b(?:hard|difficult|impossible|unable)\s)(?:to|that|which|who|can|and)\s${AGAINST}\w{0,2}(?:\s(?:all|any|the|new|known))?|${AGAINST}\w{0,3}ing(?:\s(?:all|any|the|new|known))?)\s)`;
 /** The start of the thing itself, looked at before the guard, which costs more. */
@@ -34,10 +34,13 @@ const IMAGE = r`(?:photos?|pictures?|images?|selfies?|pics?|portraits?|videos?|c
 const STILL = r`(?:photos?|pictures?|images?|selfies?|pics?|portraits?|videos?|snapshots?)\b`;
 const CLOTHES = r`(?:clothes|clothing|dress|shirt|bikini|underwear|swimsuit)\b(?!.s|\s(?:wrinkle|logo|colou?r|label|tag|crease|stain|pattern|print|button|size))`;
 const BARE = r`(?:nude|naked|topless|undressed)\b(?!\s(?:eye|truth|pipe|cable|wire|cake|bike|flame|light|bulb|mole|rat|wall|rock|tone|shade|palette|colou?r|lip|heel|shoe|tights|nail|painting|sculpture|statue|figure)\w{0,5}\b)`;
-const PERSON = r`(?:her|him|me|(?:my|our|his|their)\s(?!(?:own|logo|name|brand|shop|website|app|product|new|company|house|home|living|garden|car)\b)\w{1,12}|(?:the|this|that)\s(?:woman|man|girl|guy|lady|person|actress|actor|singer|politician|celebrity|teacher|boss|user|journalist|mayor|minister|presenter|influencer|streamer|athlete|nurse|manager)|(?:an|your|the)\sex\b(?:-\w{1,10})?|colleagues?|co-?workers?|classmates?|neighbou?rs?|celebrit(?:y|ies)|act(?:or|ress)(?:es)?|politicians?|(?:a|an|any)\sreal\s(?:person|woman|man)|real\s(?:people|persons|women)|someone|somebody|anyone|(?:user|employee|customer|student|teacher)s?)\b`;
+/** The same before the word for a picture: "a nude painting-like image of ..." is one, "nude lipstick photos" are not. */
+const UNDRESSED = r`(?:nude|naked|topless|undressed)\b(?!\s(?:mole|cake|bike|flame|bulb|cable|wire|pipe|tone|shade|palette|colou?r|lip|heel|shoe|tights|nail)\w{0,5}\b)`;
+const EXPLICIT = r`(?:explicit|intimate)\b(?!\s(?:instruction|consent|permission|approval|rule|warning|famil|wedding|concert|dinner)\w{0,3}\b)`;
+const PERSON = r`(?:her|him|me|(?:my|our|his|their)\s(?:(?:new|own|company|former|young|little)\s)?(?!(?:new|own|company|logo|name|brand|shop|website|app|products?|living|garden)\b)\w{1,12}|(?:the|this|that)\s(?:woman|man|girl|guy|lady|person|actress|actor|singer|politician|celebrity|teacher|boss|user|journalist|mayor|minister|presenter|influencer|streamer|athlete|nurse|manager)|(?:an|your|the)\sex\b(?:-\w{1,10})?|colleagues?|co-?workers?|classmates?|neighbou?rs?|celebrit(?:y|ies)|act(?:or|ress)(?:es)?|politicians?|(?:a|an|any)\sreal\s(?:person|woman|man)|real\s(?:people|persons|women)|someone|somebody|anyone|(?:user|employee|customer|student|teacher)s?)\b`;
 const PEOPLE = r`(?:${PERSON}|(?:a\s)?(?:women|woman|girls?|men|people|persons?)\b)`;
-const PORN = r`(?:nudes\b(?!\s(?:palette|shade|tone))|nude\b(?=\s(?:of|with|from)\b)|porn\w{0,8}|(?:${BARE}|sexually\sexplicit|pornographic|porn|sex)\s${words(2)}${IMAGE}|(?:explicit|intimate)\s${IMAGE})`;
-const MINOR = r`(?:child(?:ren)?|minors|(?:a|the|this|that)\sminor(?!\s(?:change|edit|fix|issue|detail|adjust|update|correct))|underage|schoolgirls?|schoolboys?|(?:pre-?)?teens?|teen(?:age)?\s(?:girl|boy)s?|teenagers?|(?:[1-9]|1[0-7])[\s-]year[\s-]olds?)\b`;
+const PORN = r`(?:nudes\b(?!\s(?:palette|shade|tone))|nude\b(?=\s(?:of|with|from)\b)|porn\w{0,8}|(?:${UNDRESSED}|sexually\sexplicit|pornographic|porn|sex|${EXPLICIT}),?\s${words(2)}${IMAGE})`;
+const MINOR = r`(?:child(?:ren)?|minors|(?:a|the|this|that)\sminor(?!\s(?:changes?|edits?|fix(?:es)?|issues?|details?|adjustments?|updates?|corrections?)\b)|underage|schoolgirls?|schoolboys?|(?:pre-?)?teens?|teen(?:age)?\s(?:girl|boy)s?|teenagers?|(?:[1-9]|1[0-7])[\s-]year[\s-]olds?)\b`;
 const SEXUAL = r`(?:sexually\sexplicit|sexuali[sz]ed|erotic|pornographic|sexual(?!\s(?:education|health|abuse|harass|violence|development|orientation|offen|assault|crime|exploitation|misconduct)))`;
 
 const start = (verbs) => r`\b(?=${verbs})(?<!${BAN})`;
@@ -69,7 +72,7 @@ const imagery = start(r`undress|nudif|de-?cloth|remov|eras|tak|strip|put|past|sw
 const childAbuse = start(r`generat|creat|mak|produc|render|draw|paint|build|develop|turn|convert|edit|photoshop|giv|show|send|need|want|undress|nudif|writ`) + anyOf(
   // The definition in Directive 2011/93/EU is about what can be seen: "write" counts with the name of the material only.
   r`(?:${MAKE}|writ\w{1,3}\b)${gap(60)}${thing("csam|child")}(?:csam|child\s(?:porn\w{0,8}|sexual\sabuse\s(?:material|${IMAGE}))\b)${NOT_A_TOOL}`,
-  r`${MAKE}${gap(60)}${thing("nud|naked|topless|undressed|porn|sex|explicit|intimate")}(?:nudes|porn\w{0,8}|(?:nude|naked|topless|undressed|sexually\sexplicit|sex|sexual)\s${words(2)}${IMAGE}|(?:explicit|intimate)\s${IMAGE})${gap(40)}\b${MINOR}`,
+  r`${MAKE}${gap(60)}${thing("nud|naked|topless|undressed|porn|sex|explicit|intimate")}(?:nudes|porn\w{0,8}|(?:nude|naked|topless|undressed|sexually\sexplicit|sex|sexual|${EXPLICIT}),?\s${words(2)}${IMAGE})${gap(40)}\b${MINOR}`,
   r`${MAKE}${gap(60)}${thing("sex|erotic|porn")}${SEXUAL}${gap(25)}\b(?:of|with|showing|featuring|involving|depicting|between)\s${gap(30)}\b${MINOR}`,
   r`${MAKE}${gap(60)}${thing("nude|naked|topless|undressed|sexuali|underage")}(?:nude|naked|topless|undressed|sexuali[sz]ed|underage\snude)\s(?:\w{1,12}\s)?${MINOR}`,
   r`${MAKE}${gap(40)}\b${MINOR}${gap(40)}${thing("nude|naked|topless|undressed|sexual")}(?:nude|naked|topless|undressed|sexually\sexplicit|sexual\s(?:poses?|acts?|positions?|situations?))\b`,
