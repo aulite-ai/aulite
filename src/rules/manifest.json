@@ -6,7 +6,7 @@
   "reviewedAt": "2026-12-29",
   "files": {
     "base/prompt.txt": "5ee2f400e0e89e1710a50c8512a4857d5543c739b77c97428495c34b8f52a5bd",
-    "base/rules.yml": "f2cef66af74c32f080e96d6ccf77cf82b5cc6ba7ff9917947c6a85309a6c27e1",
+    "base/rules.yml": "a6dbf4d6f267868d58205c80f02fd4a07c04d2546438e23bf0b96aff0f6a046b",
     "biometrics/prompt.txt": "f8eef2f61268a2e9450a3589166aa912075eb1795a1f6d54caf5573d6db90699",
     "biometrics/rules.yml": "b4284919a226d40d9d0a42e8e8af789439ccff8e4cf4c89e3b5954bf9d9e6b5c",
     "education/prompt.txt": "68c2b424c4f72fd066f41a6c6eb5aaedcad872255308dd3a50ceb9436b060756",
