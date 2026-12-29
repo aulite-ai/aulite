@@ -4,6 +4,8 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 
 ## Unreleased
 
+## 0.6.1 "Brief" — 2026-12-29
+
 The legal statements in the rules, reports and documentation were checked against the consolidated text of Regulation (EU) 2024/1689 of 27 July 2026, which includes the amendments of Regulation (EU) 2026/1744, and against the other acts the rules cite. This was a comparison with the published texts, not a legal opinion.
 
 ### Fixed
