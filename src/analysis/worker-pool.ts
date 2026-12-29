@@ -38,6 +38,8 @@ interface Job {
   expired: boolean;
   /** Counts the patterns that are done, from the moment it has had a thread. */
   progress: Int32Array | null;
+  /** How far it came before it had to give its thread back. */
+  before: Pick<Outcome, "found" | "patternsDone"> | null;
   settle: (outcome: Pick<Outcome, "stopped" | "recorded">) => void;
 }
 
@@ -51,6 +53,12 @@ interface Member {
 function lengthOf(task: Task): number {
   if (task.kind === "check") return task.requestText.length + task.responseText.length;
   return task.interaction.requestBody.length + (task.interaction.responseBody?.length ?? 0);
+}
+
+/** The patterns read a text in the same order every time, so the run that came farther found everything the other did. */
+function farthest({ found, progress, before }: Job): Pick<Outcome, "found" | "patternsDone"> {
+  const patternsDone = progress && Atomics.load(progress, 0);
+  return before && (before.patternsDone ?? 0) > (patternsDone ?? 0) ? before : { found, patternsDone };
 }
 
 /** A message can be waiting behind a timer if this thread was busy. It is read first. */
@@ -112,9 +120,10 @@ export class WorkerPool {
         timers: [after(limitMs, () => this.expire(job))],
         expired: false,
         progress: null,
+        before: null,
         settle: ({ stopped, recorded }) => {
           job.timers.forEach(clearTimeout);
-          resolve({ found: job.found, recorded, stopped, patternsDone: job.progress && Atomics.load(job.progress, 0) });
+          resolve({ recorded, stopped, ...farthest(job) });
         },
       };
       this.waiting.push(job);
@@ -176,10 +185,10 @@ export class WorkerPool {
       free.job = job;
       free.progress[0] = 0;
       job.progress = free.progress;
-      job.found = []; // it can have had a thread before
+      job.found = [];
       free.worker.ref();
       free.worker.postMessage(job.task);
-      if (!job.long) job.timers.push(after(SLOW_AFTER_MS, () => this.treatAsLong(free, job)));
+      if (!job.long) this.watch(free, job);
     }
   }
 
@@ -209,6 +218,13 @@ export class WorkerPool {
     if (member) void this.stop(member, job);
   }
 
+  /** The time a new thread needs to start does not count: on a busy machine that is longer than the text takes. */
+  private watch(member: Member, job: Job): void {
+    member.ready.then(() => {
+      if (member.job === job) job.timers.push(after(SLOW_AFTER_MS, () => this.treatAsLong(member, job)));
+    }, () => {}); // see `lose`
+  }
+
   /** A short text turned out to be slow. If it has the last thread, it waits for its turn among the long ones. */
   private treatAsLong(member: Member, job: Job): void {
     if (member.job !== job || !this.members.has(member)) return;
@@ -223,7 +239,10 @@ export class WorkerPool {
     if (member.job === job) { // and not done at the last moment
       member.job = null;
       if (job.expired) job.settle({ stopped: "time" });
-      else this.waiting.push(job);
+      else {
+        job.before = farthest(job);
+        this.waiting.push(job);
+      }
     }
     this.dispatch();
   }

@@ -108,6 +108,14 @@ describe("The threads for the patterns", () => {
     expect(errors).toEqual([]);
   });
 
+  it("keep what a text had found before it gave its thread back, if the second try ends sooner", async () => {
+    await open(RULES, 2).warmUp();
+    const text = `first ${SLOW_TEXT}`;
+    void pool.run(check(text), 900);
+    // This one gives the last thread back after a quarter of a second, and gets the next one just before its time is over.
+    expect(await pool.run(check(text), 905)).toMatchObject({ stopped: "time", patternsDone: PII_PATTERN_COUNT + 1, found: [{}] });
+  });
+
   it("report everything that was found before they were stopped", async () => {
     // Fast rules, so that the time is over between a finding and the next one.
     const rules = Array.from({ length: 300 }, (_, i) => rule(`r${i}`, "\\bfirst\\b"));
@@ -363,9 +371,12 @@ describe("Requests under way", () => {
       start(c) { c.enqueue(new TextEncoder().encode(chunk)); }, // and never ends
     }))));
     const res = await createServer(config(content), log).request("/v1/chat/completions", request(true));
-    await res.body!.getReader().read();
+    const reader = res.body!.getReader();
+    await reader.read();
 
     expect(await log.requests.finish(50)).toEqual({ cutShort: 1, lost: 0 });
+    // The client gets nothing after that which the entry would not have.
+    await expect(reader.read()).rejects.toThrow("The proxy has stopped");
     const removed = "[removed: could not be redacted in time]";
     expect(rows()).toMatchObject([{
       action_taken: "warn", metadata: '{"cutShortByStop":true}',
@@ -373,6 +384,27 @@ describe("Requests under way", () => {
     }]);
     if (content !== "full") expect(JSON.stringify(rows())).not.toMatch(/jane/i);
     expect(log.verify()).toEqual({ valid: true, entriesChecked: 1 });
+  });
+
+  it("name the provider that was sent the text, also if it failed", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("connection refused"); }));
+    const cfg = config();
+    cfg.provider.anthropic = { baseUrl: "http://anthropic.invalid", apiKey: "key" };
+    const body = JSON.stringify({ model: "claude-x", messages: [{ role: "user", content: "hi" }] });
+    await createServer(cfg, log).request("/v1/chat/completions", { ...request(false), body });
+    expect(vi.mocked(fetch).mock.calls[0][0]).toContain("anthropic.invalid");
+    expect(rows()).toMatchObject([{ provider: "anthropic", model: "claude-x", action_taken: "error" }]);
+  });
+
+  it("do not hold up a stop if the database cannot be written, and are counted as lost", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+    const app = createServer(config(), log);
+    for (let i = 0; i < 20; i++) void app.request("/v1/chat/completions", request(false));
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(20));
+    const append = vi.spyOn(log, "append").mockImplementation(() => { throw Object.assign(new Error("locked"), { code: "SQLITE_BUSY" }); });
+    expect(await log.requests.finish(100)).toEqual({ cutShort: 20, lost: 20 });
+    // Each attempt can wait for the lock, so there are few.
+    expect(append.mock.calls.length).toBeLessThan(5);
   });
 
   it("are waited for as long as needed, and no longer", async () => {
@@ -389,12 +421,21 @@ describe("Requests under way", () => {
     expect(rows()).toMatchObject([{ action_taken: "warn", metadata: null }]);
   });
 
+  it.each([true, false])("keep what was found in them if the provider fails (streamed: %s)", async (stream) => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("connection refused"); }));
+    expect((await createServer(config(), log).request("/v1/chat/completions", request(stream))).status).toBe(502);
+    expect(rows()).toMatchObject([{ action_taken: "error", response_body: null, risk_score: 7, metadata: null }]);
+    expect(JSON.parse(rows()[0].checks_json!)).toMatchObject([{ check: "pii" }]);
+  });
+
   it("are not forwarded if the log failed while they were checked", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("{}")));
     const refusal = vi.spyOn(log.requests, "refusal").mockReturnValueOnce(null).mockReturnValueOnce("unwritable");
     expect((await createServer(config(), log).request("/v1/chat/completions", request(false))).status).toBe(503);
     expect(refusal).toHaveBeenCalledTimes(2);
     expect(fetch).not.toHaveBeenCalled();
+    // The judge can have seen the text, so there is an entry.
+    expect(rows()).toMatchObject([{ action_taken: "error", risk_score: 7, model: null, metadata: '{"notForwarded":true}' }]);
   });
 
   it("get their entry later if the database refuses it, and no answer until then", async () => {
@@ -407,6 +448,7 @@ describe("Requests under way", () => {
     broken.mockImplementation(append);
     expect((await app.request("/v1/chat/completions", request(false))).status).toBe(200);
     expect(rows().map((r) => r.action_taken)).toEqual(["error", "warn"]);
-    expect(rows()[0].metadata).toContain("answeredAt");
+    // The client got no answer to the first one, and its entry says so.
+    expect(rows()[0]).toMatchObject({ response_body: null, metadata: expect.stringContaining("failedAt") });
   });
 });

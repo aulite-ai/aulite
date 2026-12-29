@@ -43,9 +43,9 @@ Entry 3: prev_hash = entry_hash₂,  entry_hash = sha256(...)
 
 If any entry is modified, the chain breaks. Verification: `GET /verify`.
 
-Every request that was forwarded gets an entry. An answer is not delivered without one: if the log cannot be written, the request fails. A streamed answer has left before its entry can be complete. An entry that cannot be written is kept, and Aulite forwards no further request (`503`) until it is in the log. Only a crash or a forced stop can lose it.
+Every request that Aulite accepts gets an entry. An answer is not delivered without one: if the log cannot be written, the request fails. A streamed answer has left before its entry can be complete. An entry that cannot be written is kept, and Aulite accepts no further request (`503`) until it is in the log. It can be lost only in a crash, or if Aulite is stopped while the database cannot be written: then the server log says how many are missing, and the exit code is 1.
 
-Where an entry needs a remark, it is in `metadata`: `cutShortByStop` (the server stopped before the request was finished), `answerNotAnalysed`, `scoredForBlocking` (the answer was delivered, a request with its score would have been blocked), `answeredAt` (the entry was written later than the answer) and `textNotWritten`.
+Where an entry needs a remark, it is in `metadata`: `cutShortByStop` (the server stopped before the request was finished), `notForwarded` (the server was told to stop, or the log failed, while the request was checked), `answerNotAnalysed`, `scoredForBlocking` (the answer was delivered, a request with its score would have been blocked), `answeredAt` or `failedAt` (the entry was written later than that) and `textNotWritten`.
 
 The entry hash covers the entry's id, sequence, timestamp, previous hash, provider, model, risk score, risk level, action, check results, content pack, domains, client id, metadata, subscriber certificate, and a salted digest of the text: the request, the response and the passages the checks quote. The text itself can be left out, redacted, or erased later without breaking the chain: see [Text and Personal Data in the Audit Log](data-protection.md).
 

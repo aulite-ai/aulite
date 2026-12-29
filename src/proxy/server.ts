@@ -9,8 +9,8 @@ import { timingSafeEqual, createHash } from "node:crypto";
 import type { AuliteConfig } from "../config/types.js";
 import type { AuditEntry, AuditLog } from "../logging/audit-log.js";
 import { forwardRequest } from "./forwarder.js";
-import { parseRequest } from "./provider.js";
-import { forwardStreamingRequest } from "./stream.js";
+import { parseRequest, routeOf, type Route } from "./provider.js";
+import { forwardStreamingRequest, type StreamForwardResult } from "./stream.js";
 import { CHECKS_UNFINISHED, runPipeline } from "../analysis/pipeline.js";
 import { checkLimitMs, poolFor } from "../analysis/worker-pool.js";
 import { recordWithoutText } from "../logging/entry-content.js";
@@ -118,15 +118,6 @@ export function createServer(
     const { requestBody, responseBody } = entry;
     return { ...entry, recorded: recordWithoutText({ requestBody, responseBody, checks: JSON.parse(entry.checksJson ?? "[]") }) };
   }
-
-  const failed = (requestBody: string): AuditEntry => ({
-    requestBody,
-    responseBody: null,
-    provider: config.provider.default,
-    model: null,
-    actionTaken: "error",
-    domains,
-  });
 
   /** Nothing is forwarded while its entry could not be written, or when the server is about to stop. */
   function refusal(c: Context): Response | null {
@@ -248,116 +239,105 @@ export function createServer(
 
     const request = parseRequest(requestBody);
     if (!request) {
-      auditLog.append(await prepared(failed(requestBody)));
-      return c.json({ error: { message: "The request body must be a JSON object", type: "invalid_request_error" } }, 400);
-    }
-    const isStreaming = request.stream === true;
-
-    const preAnalysis = await runPipeline(requestBody, null, config);
-
-    if (preAnalysis.action === "block") {
-      logRequest({
-        method: "POST", path: "/v1/chat/completions", status: 403,
-        elapsed: `${(performance.now() - startTime).toFixed(0)}ms`,
-        score: preAnalysis.overallScore, level: preAnalysis.overallLevel,
-        action: "block", checks: preAnalysis.checks.length,
-      });
-
       auditLog.append(await prepared({
         requestBody,
         responseBody: null,
         provider: config.provider.default,
         model: null,
-        riskScore: preAnalysis.overallScore,
-        riskLevel: preAnalysis.overallLevel,
-        actionTaken: "block",
-        checksJson: JSON.stringify(preAnalysis.checks),
+        actionTaken: "error",
         domains,
       }));
-
-      return c.json({
-        error: {
-          message: "Request blocked by Aulite compliance proxy",
-          type: "compliance_violation",
-          details: preAnalysis.checks.map((ch) => ({
-            check: ch.check, score: ch.riskScore, details: describeCheck(ch), articleRef: ch.articleRef,
-          })),
-        },
-      }, 403);
+      return c.json({ error: { message: "The request body must be a JSON object", type: "invalid_request_error" } }, 400);
     }
 
-    // The checks took time: the server may have been told to stop, or the log have failed.
-    const refusedNow = refusal(c);
-    if (refusedNow) return refusedNow;
-
-    let answer = { provider: config.provider.default as string, model: null as string | null, soFar: (): string | null => null };
-    /** The entry of this request with what the first analysis found, for when there is no second one. */
-    const notAnalysed = (metadata: object): AuditEntry => {
-      const responseBody = answer.soFar();
+    // What is known of this request so far. Whatever happens from here on, it gets an entry.
+    let first: RiskResult | null = null;
+    let sentTo: Route = { provider: config.provider.default, model: null };
+    let streamed: StreamForwardResult | null = null;
+    const entrySoFar = (metadata?: object): AuditEntry => {
+      const responseBody = streamed?.contentSoFar() ?? null;
       return {
-        requestBody, responseBody, provider: answer.provider, model: answer.model,
-        riskScore: preAnalysis.overallScore, riskLevel: preAnalysis.overallLevel,
-        actionTaken: responseBody === null ? "error" : preAnalysis.action,
-        checksJson: JSON.stringify(preAnalysis.checks), domains,
-        metadata: JSON.stringify(metadata),
+        requestBody, responseBody, ...sentTo,
+        riskScore: first?.overallScore, riskLevel: first?.overallLevel,
+        actionTaken: responseBody === null ? "error" : first?.action,
+        checksJson: JSON.stringify(first?.checks ?? []), domains,
+        ...(metadata ? { metadata: JSON.stringify(metadata) } : {}),
       };
     };
-    const forwarded = auditLog.requests.start(() => preparedNow(notAnalysed({ cutShortByStop: true })));
-
-    /** The entry of this request with what both analyses found. */
-    const analysed = (responseBody: string, provider: string, model: string | null, post: RiskResult) => {
-      const riskScore = Math.max(preAnalysis.overallScore, post.overallScore);
-      const checks = mergeChecks(preAnalysis.checks, post.checks);
-      return {
-        requestBody, responseBody, provider, model, riskScore,
-        riskLevel: scoreToLevel(riskScore),
-        actionTaken: actionAfterDelivery(preAnalysis.action, post.action),
-        checksJson: JSON.stringify(checks), domains,
-        // A request with this score would have been blocked, so the entry is listed with the incidents.
-        ...(post.action === "block" ? { metadata: JSON.stringify({ scoredForBlocking: true }) } : {}),
-      };
-    };
-    const logAnswer = ({ riskScore, riskLevel, actionTaken, checksJson }: ReturnType<typeof analysed>, status: number): void => logRequest({
-      method: "POST", path: "/v1/chat/completions", status,
+    const open = auditLog.requests.start(() => {
+      // Nothing may reach the client that the entry does not have.
+      streamed?.cut();
+      return preparedNow(entrySoFar({ cutShortByStop: true }));
+    });
+    const log = (status: number, score: number, level: string, action: string, checks: number): void => logRequest({
+      method: "POST", path: "/v1/chat/completions", status, score, level, action, checks,
       elapsed: `${(performance.now() - startTime).toFixed(0)}ms`,
-      score: riskScore, level: riskLevel, action: actionTaken, checks: (JSON.parse(checksJson) as unknown[]).length,
     });
 
-    if (isStreaming) {
-      try {
-        const { stream, provider, model, contentPromise, contentSoFar } = await forwardStreamingRequest(requestBody, c.req.raw.headers, config);
-        answer = { provider, model, soFar: contentSoFar };
-
-        contentPromise.then(async (responseText) => {
-          const postAnalysis = await runPipeline(requestBody, responseText, config);
-          const entry = analysed(responseText, provider, model, postAnalysis);
-          forwarded.record(await prepared(entry));
-          logAnswer(entry, 200);
-        }).catch((err) => {
-          logger.error("Could not analyse a streamed answer", { error: describeError(err) });
-          forwarded.record(preparedNow(notAnalysed({ answerNotAnalysed: true })));
-        });
-
-        return new Response(stream, {
-          headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "keep-alive" },
-        });
-      } catch (err) {
-        logger.error("Streaming proxy error", { error: describeError(err) });
-        forwarded.record(await prepared(failed(requestBody)));
-        return c.json({ error: { message: "Proxy error", type: "proxy_error" } }, 502);
-      }
-    }
-
     try {
-      const { responseBody, statusCode, provider, model } = await forwardRequest(requestBody, c.req.raw.headers, config);
-      const entry = analysed(responseBody, provider, model, await runPipeline(requestBody, responseBody, config));
-      // Written before the answer is delivered: if this fails, so does the request.
-      forwarded.write(await prepared(entry));
-      logAnswer(entry, statusCode);
-      return c.body(responseBody, statusCode as 200, { "Content-Type": "application/json" });
+      const preAnalysis = first = await runPipeline(requestBody, null, config);
+
+      if (preAnalysis.action === "block") {
+        log(403, preAnalysis.overallScore, preAnalysis.overallLevel, "block", preAnalysis.checks.length);
+        open.record(await prepared({ ...entrySoFar(), actionTaken: "block" }));
+        return c.json({
+          error: {
+            message: "Request blocked by Aulite compliance proxy",
+            type: "compliance_violation",
+            details: preAnalysis.checks.map((ch) => ({
+              check: ch.check, score: ch.riskScore, details: describeCheck(ch), articleRef: ch.articleRef,
+            })),
+          },
+        }, 403);
+      }
+
+      // The checks took time: the server may have been told to stop, or the log have failed.
+      const refusedNow = refusal(c);
+      if (refusedNow) {
+        open.record(await prepared(entrySoFar({ notForwarded: true })));
+        return refusedNow;
+      }
+
+      /** Record an answer with what both analyses found. */
+      const complete = async (responseBody: string, status: number, write: (entry: AuditEntry) => void): Promise<void> => {
+        const post = await runPipeline(requestBody, responseBody, config);
+        const riskScore = Math.max(preAnalysis.overallScore, post.overallScore);
+        const riskLevel = scoreToLevel(riskScore);
+        const actionTaken = actionAfterDelivery(preAnalysis.action, post.action);
+        const checks = mergeChecks(preAnalysis.checks, post.checks);
+        write(await prepared({
+          requestBody, responseBody, ...sentTo, riskScore, riskLevel, actionTaken,
+          checksJson: JSON.stringify(checks), domains,
+          // A request with this score would have been blocked, so the entry is listed with the incidents.
+          ...(post.action === "block" ? { metadata: JSON.stringify({ scoredForBlocking: true }) } : {}),
+        }));
+        log(status, riskScore, riskLevel, actionTaken, checks.length);
+      };
+
+      sentTo = routeOf(request, config);
+      if (request.stream !== true) {
+        const { responseBody, statusCode } = await forwardRequest(requestBody, c.req.raw.headers, config);
+        // Written before the answer is delivered: if this fails, so does the request.
+        await complete(responseBody, statusCode, open.write);
+        return c.body(responseBody, statusCode as 200, { "Content-Type": "application/json" });
+      }
+
+      const answer = await forwardStreamingRequest(requestBody, c.req.raw.headers, config);
+      if (!open.pending()) {
+        answer.cut();
+        throw new Error("The proxy has stopped");
+      }
+      streamed = answer;
+      answer.contentPromise.then((text) => complete(text, 200, open.record)).catch((err) => {
+        logger.error("Could not analyse a streamed answer", { error: describeError(err) });
+        open.record(preparedNow(entrySoFar({ answerNotAnalysed: true })));
+      });
+      return new Response(answer.stream, {
+        headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "keep-alive" },
+      });
     } catch (err) {
       logger.error("Proxy error", { error: describeError(err) });
-      forwarded.record(await prepared(failed(requestBody)));
+      open.record(await prepared(entrySoFar()));
       return c.json({ error: { message: "Proxy error", type: "proxy_error" } }, 502);
     }
   });
