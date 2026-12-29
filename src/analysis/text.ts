@@ -49,12 +49,19 @@ export function readings(...bodies: string[]): string[] {
   return [...new Set([asSent, resolved].map((texts) => texts.join("\n---\n")))];
 }
 
-/** What a pattern finds, in the reading where it finds the most. Null if it finds nothing. */
-export function findIn(texts: string[], pattern: RegExp): { matches: string[]; text: string } | null {
-  let best: { matches: string[]; text: string } | null = null;
+/**
+ * What a pattern finds, in the reading where it finds the most. `counts` can
+ * leave out a match by what is around it.
+ */
+export function findIn(
+  texts: string[],
+  pattern: RegExp,
+  counts: (match: string, index: number, text: string) => boolean = () => true,
+): string[] {
+  let best: string[] = [];
   for (const text of texts) {
-    const matches = text.match(pattern);
-    if (matches && matches.length > (best?.matches.length ?? 0)) best = { matches, text };
+    const matches = [...text.matchAll(pattern)].filter((m) => counts(m[0], m.index, text)).map((m) => m[0]);
+    if (matches.length > best.length) best = matches;
   }
   return best;
 }

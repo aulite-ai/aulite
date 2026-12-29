@@ -33,6 +33,7 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 ### Fixed
 - **Detections were counted twice.** What the patterns found in a request was recorded before and again after the answer, so the numbers of detections in the dashboard, the reports and `/api/stats` were up to twice too high for answered requests. Scores and actions were not affected. Entries already in the log keep what they recorded.
 - **Phrases were missed because of how a client wrote its JSON.** The patterns ran over the raw body, in which a line break is `\n` and, from many clients, `ü` is `\u00fc`. They now read the text with its escapes resolved. In rules, `.` also matches a line break.
+- A word that only counts near words about work, such as "single" or "blind", switched its rule off for the whole text if its first use was harmless: "single-threaded" hid "is the candidate married?" further on. Each use is now judged on its own.
 - IBANs and social security numbers were said to fall under GDPR Art. 9. That article is about special categories such as health and religion; national identification numbers are the subject of Art. 87.
 
 ## 0.6.1 "Brief" — 2026-12-29

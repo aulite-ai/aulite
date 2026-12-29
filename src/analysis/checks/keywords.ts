@@ -20,15 +20,13 @@ function isCommonWordMatch(matchText: string): boolean {
   return CONTEXT_REQUIRED_WORDS.has(word);
 }
 
-function hasHrContextNearby(text: string, matchText: string): boolean {
-  const idx = text.toLowerCase().indexOf(matchText.toLowerCase());
-  if (idx === -1) return false;
+function hasHrContextNearby(text: string, index: number, length: number): boolean {
+  return HR_CONTEXT_PATTERN.test(text.slice(Math.max(0, index - 100), index + length + 100));
+}
 
-  const windowStart = Math.max(0, idx - 100);
-  const windowEnd = Math.min(text.length, idx + matchText.length + 100);
-  const window = text.slice(windowStart, windowEnd);
-
-  return HR_CONTEXT_PATTERN.test(window);
+/** Every match is judged on its own: "single-threaded" says nothing about a "single" further on. */
+function counts(match: string, index: number, text: string): boolean {
+  return !isCommonWordMatch(match) || hasHrContextNearby(text, index, match.length);
 }
 
 /** `text` is one text, or several readings of the same text (see `readings`). */
@@ -40,14 +38,9 @@ export function checkKeywords(
   const texts = [text].flat();
 
   for (const { regex, rule } of rules) {
-    const found = findIn(texts, regex);
+    const matches = findIn(texts, regex, counts);
 
-    if (found) {
-      const { matches } = found;
-      if (isCommonWordMatch(matches[0]) && !hasHrContextNearby(found.text, matches[0])) {
-        continue;
-      }
-
+    if (matches.length > 0) {
       results.push({
         check: "keywords",
         riskScore: rule.score,

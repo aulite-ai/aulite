@@ -161,8 +161,8 @@ export function checkPii(text: string | string[]): CheckResult[] {
   let rest = [text].flat();
 
   for (const { name, pattern, score, articleRef } of PII_PATTERNS) {
-    const matches = findIn(rest, pattern)?.matches;
-    if (!matches) continue;
+    const matches = findIn(rest, pattern);
+    if (matches.length === 0) continue;
     rest = rest.map((r) => r.replace(pattern, "\n"));
 
     results.push({
