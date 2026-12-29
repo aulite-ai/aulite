@@ -3,7 +3,7 @@ import type { CheckResult, RiskResult } from "./types.js";
 import { scoreToLevel } from "./types.js";
 import { checkPii } from "./checks/pii.js";
 import { checkKeywords } from "./checks/keywords.js";
-import { checkLlmJudge } from "./checks/llm-judge.js";
+import { checkLlmJudge, JUDGE_UNUSABLE_CHECK } from "./checks/llm-judge.js";
 import { loadRulePacks } from "../rules/loader.js";
 import { logger } from "../utils/logger.js";
 
@@ -37,7 +37,14 @@ export async function runPipeline(
         anthropicConfig.baseUrl,
       );
 
-      if (judgeResult) {
+      if (judgeResult?.check === JUDGE_UNUSABLE_CHECK) {
+        // The judge answered, but not with a verdict. The judged text can cause
+        // that, so the outcome is recorded and raised to the warn threshold
+        // rather than counted as clean.
+        const warn = config.analysis.thresholds.warn;
+        const riskScore = Number.isFinite(warn) && warn > 0 ? warn : 0;
+        allChecks.push({ ...judgeResult, riskScore, riskLevel: scoreToLevel(riskScore) });
+      } else if (judgeResult) {
         allChecks.push(judgeResult);
       }
     }

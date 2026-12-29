@@ -4,6 +4,14 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 
 ## Unreleased
 
+### Security
+- **0.5.1 ignored some judge scores that 0.5.0 counted.** The validation added in 0.5.1 discarded a score written as a string (`"8"`) and a score that overflowed to infinity. A request that only the judge had scored for blocking was passed. Scores written as plain decimal strings are read again, and anything above the scale counts as 10. Affects 0.5.1 with the LLM judge enabled.
+- **A judge reply that cannot be read as a verdict is no longer counted as clean.** When the reply has no JSON, or its score is missing, negative or not a number, the audit entry records an `llm-judge-unusable` check and the request is scored at the `warn` threshold. In 0.5.1 such a reply was dropped and left no trace in the audit record. The judged text can steer the model into such a reply.
+
+### Changed
+- A negative judge score is reported as unusable (was: clean).
+- The judge's verdict is read from the first text block of the reply, wherever it sits (was: only if it was the first block).
+
 ## 0.5.1 "Annals" — 2026-12-29
 
 ### Security
