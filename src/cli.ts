@@ -274,7 +274,7 @@ async function runVerify(): Promise<void> {
   console.log(`\n  Aulite audit verification\n  ${"─".repeat(52)}`);
   console.log(`  Hash chain:  ${chain.valid ? "VALID" : `BROKEN at sequence ${chain.brokenAt}`} (${chain.entriesChecked} entries)`);
   if (chain.contentErased) {
-    console.log(`  Text:        erased from ${chain.contentErased} entries after they were written`);
+    console.log(`  Text:        erased from ${count(chain.contentErased)} after writing`);
   }
   const unpublished = anchors.checkpointsChecked > 0 ? `, ${anchors.checkpointsChecked} unpublished checkpoints` : "";
   console.log(`  Anchors:     ${anchors.valid ? "VALID" : "FAILED"} (${anchors.anchorsChecked} checked${unpublished})`);
@@ -298,6 +298,11 @@ async function runVerify(): Promise<void> {
   db.close();
   console.log("");
   if (!chain.valid || !anchors.valid || !onlineOk) process.exit(1);
+}
+
+/** "1 entry", "2 entries" */
+function count(entries: number): string {
+  return `${entries} ${entries === 1 ? "entry" : "entries"}`;
 }
 
 async function runErase(): Promise<void> {
@@ -334,11 +339,11 @@ async function runErase(): Promise<void> {
   const { erasable, fixed } = countErasable(db, selection);
 
   if (fixed > 0) {
-    console.log(`\n  ${fixed} selected entries were written by a version before 0.7. Their text is part of the`);
-    console.log("  hash chain and cannot be erased without breaking it. They are left as they are.");
+    console.log(`\n  ${count(fixed)} in the selection ${fixed === 1 ? "comes" : "come"} from a version before 0.7. Text recorded then is part of the`);
+    console.log("  hash chain and cannot be erased without breaking it. It is left as it is.");
   }
   if (erasable > 0 && flagValue(args, "confirm") !== "yes") {
-    console.log(`\n  This would erase the text of ${erasable} entries for good. Repeat with --confirm yes to do it.\n`);
+    console.log(`\n  This would erase the text of ${count(erasable)} for good. Repeat with --confirm yes to do it.\n`);
     db.close();
     return;
   }
@@ -349,14 +354,14 @@ async function runErase(): Promise<void> {
   db.close();
   if (!purged) {
     console.error(`
-  ${erased > 0 ? `The text of ${erased} entries is erased from the log, but it` : "No text to erase, but text that was erased before"} can still be read in the
+  ${erased > 0 ? `The text of ${count(erased)} is erased from the log, but it` : "No text to erase, but text that was erased before"} can still be read in the
   files of the database: another program is reading ${database}.
   Stop it (a backup, an open sqlite3 shell) and run the same command again.
 `);
     process.exit(1);
   }
   console.log(erased > 0
-    ? `\n  Erased the text of ${erased} entries. Copies in backups are not affected.\n`
+    ? `\n  Erased the text of ${count(erased)}. Copies in backups are not affected.\n`
     : "\n  No text to erase.\n");
 }
 
@@ -391,7 +396,7 @@ async function runFind(): Promise<void> {
     found++;
   }
   console.log(found > 0
-    ? `\n  ${found} entries. Erase the text of one with: aulite erase --entry <id> --confirm yes\n`
+    ? `\n  ${count(found)}. Erase the text of one with: aulite erase --entry <id> --confirm yes\n`
     : "  No entry contains this text.\n");
   db.close();
 }
