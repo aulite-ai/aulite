@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type Database from "better-sqlite3";
-import { redactPii } from "../analysis/checks/pii.js";
+import { checkPii, redactPii } from "../analysis/checks/pii.js";
+import { readableText } from "../analysis/text.js";
 import type { CheckResult } from "../analysis/types.js";
 import type { LogContentMode } from "../config/types.js";
 import { logger } from "../utils/logger.js";
@@ -205,7 +206,8 @@ export function redactBody(body: string, depth = 0): string {
   // The checks look at the body as one text and can see more in it than in its
   // values. What they would still find must not be stored, even if the result
   // is no longer JSON.
-  return redactPii(out);
+  const safe = redactPii(out);
+  return checkPii(readableText(safe)).length === 0 ? safe : redactPii(readableText(safe));
 }
 
 const MAX_LABEL_LENGTH = 100;

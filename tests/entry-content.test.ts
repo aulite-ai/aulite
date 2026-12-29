@@ -9,6 +9,7 @@ import { countErasable, eraseContent, redactBody, startContentRetention } from "
 import { getContentUsage, getIncidents, getTopCategories } from "../src/reporting/stats.js";
 import { createServer } from "../src/proxy/server.js";
 import { checkPii } from "../src/analysis/checks/pii.js";
+import { readableText } from "../src/analysis/text.js";
 import type { AuliteConfig, LogContentMode } from "../src/config/types.js";
 import samples from "./fixtures/personal-data.json" with { type: "json" };
 
@@ -277,6 +278,7 @@ describe("Redacting a body", () => {
       const redacted = redactBody(body);
       expect(redacted, body).not.toContain(value);
       expect(checkPii(redacted), redacted).toEqual([]);
+      expect(checkPii(readableText(redacted)), redacted).toEqual([]);
       expect(() => JSON.parse(redacted), redacted).not.toThrow();
     }
   });

@@ -10,7 +10,8 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 - `aulite verify`, `GET /verify` (`contentErased`) and the audit report say how many entries had their text erased, and the report how many hold text. `GET /health` returns `logContent` and `contentRetentionDays`; the dashboard shows both. `aulite init` asks for the mode.
 
 ### Security
-- **A long run of characters without a space could stall the proxy.** The search for email addresses took time proportional to the square of the length of the run: about a second for 40 KB, and minutes for a request of 1 MB, during which nothing else was served. Affects every earlier version. All personal-data patterns now take time proportional to the length of the text.
+- **A single sentence could stop the proxy.** With the `law-enforcement` domain enabled, a rule took twice as long for every further letter after the words "predictive policing": an ordinary sentence was enough to keep the proxy busy for good, and no other request was served. Affects every earlier version with that domain. **Upgrade, or remove the domain until you do.**
+- **A long repetitive text could stall it.** The search for email addresses, and rules of the `hr` and `biometrics` domains, took time proportional to the square of the length of the text: minutes for a request of 1 MB. Affects every earlier version. The bundled rules are now `aulite-community` `2026.12.2`, and tests check the time every pattern takes.
 - When a provider refused a streaming request, its error message went to the server log. It can quote the request. Only the status and the type of the error are logged now.
 
 ### Changed
@@ -22,6 +23,7 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 
 ### Fixed
 - **Detections were counted twice.** What the patterns found in a request was recorded before and again after the answer, so the numbers of detections in the dashboard, the reports and `/api/stats` were up to twice too high for answered requests. Scores and actions were not affected. Entries already in the log keep what they recorded.
+- **Phrases were missed because of how a client wrote its JSON.** The patterns ran over the raw body, in which a line break is `\n` and, from many clients, `ü` is `\u00fc`. They now read the text with its escapes resolved.
 - IBANs and social security numbers were said to fall under GDPR Art. 9. That article is about special categories such as health and religion; national identification numbers are the subject of Art. 87.
 
 ## 0.6.1 "Brief" — 2026-12-29
