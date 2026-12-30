@@ -147,6 +147,10 @@ function readAnalysisConfig(analysis: AuliteConfig["analysis"]): void {
   }
 }
 
+const SECTIONS: ReadonlySet<string> = new Set([
+  "server", "provider", "analysis", "subscriber", "auth", "rateLimit", "anchor", "logging",
+]);
+
 export function loadConfig(): AuliteConfig {
   let raw: Record<string, unknown> = {};
 
@@ -159,6 +163,10 @@ export function loadConfig(): AuliteConfig {
     }
   }
 
+  const unknown = Object.keys(raw ?? {}).filter((section) => !SECTIONS.has(section));
+  if (unknown.length > 0) {
+    logger.warn("The config file has sections that do not exist and have no effect", { sections: unknown, known: [...SECTIONS] });
+  }
   const interpolated = interpolateEnvVars(raw) as Record<string, unknown>;
   const state = defaultStatePaths();
   // A copy, because values from the environment are written into it below.

@@ -65,11 +65,15 @@ const isObject = (value: unknown): value is Fields =>
 /** Parts that come in pieces without a number. The pieces of one are next to each other. */
 const RUNNING_PARTS = new Set<unknown>(["text", "thinking"]);
 
-/** What was sent under one name so far, as a list, so that something of another kind can follow it. */
+/**
+ * What was sent under one name so far, as a list, so that something of another
+ * kind can follow it. Like all of a message, its parts are made by `copy`: in an
+ * ordinary object, a field named `__proto__` would reach the prototype.
+ */
 function asList(value: unknown): unknown[] {
   if (Array.isArray(value)) return value;
   if (value === undefined || value === null || value === "") return [];
-  return [typeof value === "string" ? { type: "text", text: value } : value];
+  return [typeof value === "string" ? copy({ type: "text", text: value }) : value];
 }
 
 /** Add a part to a list: to the part it continues, or as a new one. */
@@ -122,11 +126,31 @@ function copy(value: Fields): Fields {
   return target;
 }
 
-/** Whether there is anything in a message but its role. */
 const isEmpty = (value: unknown): boolean =>
   value === null || value === undefined || value === "" || (Array.isArray(value) && value.length === 0);
-const saysSomething = (message: Fields): boolean =>
-  Object.entries(message).some(([key, value]) => key !== "role" && !isEmpty(value));
+
+/** What a message says, without its role, to compare it with another. "" if it says nothing. */
+function saying(message: Fields | undefined): string {
+  const said = Object.entries(message ?? {}).filter(([key, value]) => key !== "role" && !isEmpty(value));
+  return said.length > 0 ? JSON.stringify(said) : "";
+}
+
+/** Whether a value is an earlier one with more at its end. */
+function continues(value: unknown, earlier: unknown): boolean {
+  if (isEmpty(earlier)) return true;
+  if (typeof earlier === "string") return typeof value === "string" && value.startsWith(earlier);
+  if (Array.isArray(earlier)) return Array.isArray(value) && earlier.every((part, i) => continues(value[i], part));
+  if (isObject(earlier)) return isObject(value) && Object.keys(earlier).every((key) => continues(value[key], earlier[key]));
+  return value === earlier;
+}
+
+/** One choice of the answer. Some providers send all of the text so far next to each piece, so the two are kept apart. */
+interface Choice {
+  /** Put together from the pieces. */
+  pieces: Fields;
+  /** From `message`, or from `text` next to a delta: the text so far, or pieces as well. */
+  soFar?: Fields;
+}
 
 /**
  * Puts a streamed answer together, so that the checks and the audit log see
@@ -134,12 +158,12 @@ const saysSomething = (message: Fields): boolean =>
  * not a chunk of a chat completion.
  */
 export class StreamedAnswer {
-  private choices = new Map<unknown, Fields>();
+  private choices = new Map<unknown, Choice>();
   private other: string[] = [];
   private stray: string[] = [];
 
   addText(text: string): void {
-    this.addDelta(0, { content: text });
+    merge(this.choice(0).pieces, { content: text });
   }
 
   /** A line that is no part of an event stream. The client is sent it all the same. */
@@ -163,35 +187,54 @@ export class StreamedAnswer {
     if (!isEmpty(chunk.error)) this.other.push(JSON.stringify({ error: chunk.error }));
     for (const choice of chunk.choices as unknown[]) {
       if (!isObject(choice)) continue;
-      const index = choice.index ?? 0;
-      let placed = false;
-      for (const message of [choice.delta, choice.message, { content: choice.text }].filter(isObject)) {
-        const says = saysSomething(message);
-        // Two in one chunk can be the same text twice, so they are kept apart.
-        if (says || !placed) this.addDelta(placed ? `${String(index)}, also sent` : index, message);
-        placed ||= says;
+      const known = this.choice(choice.index ?? 0);
+      const text = typeof choice.text === "string" ? { content: choice.text } : null;
+      if (isObject(choice.delta)) merge(known.pieces, choice.delta);
+      else if (text && !isObject(choice.message)) {
+        merge(known.pieces, text);
+        continue;
+      }
+      for (const message of [choice.message, text]) {
+        if (!isObject(message)) continue;
+        if (known.soFar && !continues(message, known.soFar)) merge(known.soFar, message);
+        else known.soFar = copy(message);
       }
     }
   }
 
-  private addDelta(index: unknown, delta: Fields): void {
-    const message = this.choices.get(index) ?? (Object.create(null) as Fields);
-    merge(message, delta);
-    this.choices.set(index, message);
+  private choice(index: unknown): Choice {
+    let known = this.choices.get(index);
+    if (!known) this.choices.set(index, known = { pieces: Object.create(null) as Fields });
+    return known;
   }
 
-  /**
-   * Plain text if the answer is nothing but text, and what was sent if it was
-   * no event stream. Else JSON in the form of an answer that was not streamed.
-   */
+  /** Each choice as one message, and what was sent apart from it if that says something else. */
+  private messages(): Array<{ index: unknown; message: Fields; alsoSent?: Fields }> {
+    return [...this.choices].map(([index, { pieces, soFar }]) => {
+      const [first, second] = [saying(pieces), saying(soFar)];
+      if (soFar === undefined || second === "" || first === second) return { index, message: pieces };
+      return first === "" ? { index, message: soFar } : { index, message: pieces, alsoSent: soFar };
+    });
+  }
+
+  /** The answer, if it is nothing but text. Null if there is more to it, or if it was no event stream. */
+  asText(): string | null {
+    const choices = this.messages();
+    if (choices.length > 1 || this.other.length + this.stray.length > 0) return null;
+    if (choices.length === 0) return "";
+    const [{ message, alsoSent }] = choices;
+    const textOnly = !alsoSent && Object.entries(message).every(([key, v]) =>
+      key === "role" || (key === "content" && typeof v === "string") || isEmpty(v));
+    return textOnly ? (message.content as string | undefined) ?? "" : null;
+  }
+
+  /** Plain text if the answer is that, and what was sent if it was no event stream. Else JSON like an answer in one piece. */
   toString(): string {
-    const choices = [...this.choices].map(([index, message]) => ({ index, message }));
-    const other = [...this.other, ...this.stray];
+    const text = this.asText();
+    if (text !== null) return text;
+    const choices = this.messages();
     if (choices.length === 0 && this.other.length === 0) return this.stray.join("\n");
-    const textOnly = choices.length <= 1 && other.length === 0 &&
-      choices.every(({ message }) => Object.entries(message).every(([key, v]) =>
-        key === "role" || (key === "content" && typeof v === "string") || isEmpty(v)));
-    if (textOnly) return (choices[0]?.message.content as string | undefined) ?? "";
+    const other = [...this.other, ...this.stray];
     return JSON.stringify({ choices, ...(other.length > 0 ? { other } : {}) });
   }
 }

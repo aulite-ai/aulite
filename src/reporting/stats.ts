@@ -80,9 +80,10 @@ const WITHHELD = `COALESCE(action_taken = 'block' AND hash_version >= 2 AND meta
 /**
  * Whether an entry records a request that was refused, so that no provider got
  * it. Versions before 0.8 also wrote "block" for an answer that scored for
- * blocking and was delivered: such an entry names the model that gave it.
+ * blocking and was delivered: such an entry names the model that gave it, or
+ * at least has the answer.
  */
-const REFUSED = `(action_taken = 'block' AND model IS NULL AND NOT ${WITHHELD})`;
+const REFUSED = `(action_taken = 'block' AND model IS NULL AND response_body IS NULL AND NOT ${WITHHELD})`;
 
 export function getOverviewStats(db: Database.Database, range: DateRange): OverviewStats {
   const row = db.prepare(`

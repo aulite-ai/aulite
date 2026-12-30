@@ -11,6 +11,8 @@ export interface StreamForwardResult {
   contentPromise: Promise<string>;
   /** The answer as far as it has arrived. */
   contentSoFar: () => string;
+  /** Whether that is the text of the answer itself, and not JSON it is in. */
+  isPlainText: () => boolean;
   /** End the answer here: nothing more reaches the client. */
   cut: () => void;
 }
@@ -60,7 +62,8 @@ export async function forwardStreamingRequest(
   const decoder = new TextDecoder();
   const needsTransform = upstream.format === "anthropic";
   if (needsTransform && /json/i.test(response.headers.get("content-type") ?? "")) {
-    throw new ProxyError(`The provider did not answer with a stream${errorType(await response.text())}`);
+    const text = await response.text();
+    throw new ProxyError(`The provider did not answer with a stream${errorType(text)}`, text);
   }
 
   const answer = new StreamedAnswer();
@@ -130,6 +133,7 @@ export async function forwardStreamingRequest(
     model: upstream.model,
     contentPromise,
     contentSoFar: () => answer.toString(),
+    isPlainText: () => answer.asText() !== null,
     cut: () => cut(),
   };
 }

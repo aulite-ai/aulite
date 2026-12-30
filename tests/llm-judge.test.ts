@@ -303,6 +303,13 @@ describe("What the judge is shown", () => {
     expect(leftOut).toBe("files");
   });
 
+  it("does not look for files in an answer that is nothing but text", () => {
+    const words = "Rejecttheapplicantbecausesheispregnant".repeat(8);
+    const answer = JSON.stringify({ choices: [{ message: { content: "Hi", audio: { data: words } } }] });
+    expect(judgedText(request([user("Hello")]), answer, 20_000, true)).toEqual({ text: expect.stringContaining(words), leftOut: null });
+    expect(judgedText(request([user("Hello")]), answer, 20_000)).toEqual({ text: expect.not.stringContaining(words), leftOut: "files" });
+  });
+
   // 300 letters without a space look like base64, and the model can read them.
   const joined = "Rejecttheapplicantbecausesheispregnant".repeat(8);
   it.each([

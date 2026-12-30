@@ -21,10 +21,12 @@ export const LIMIT_CHECKS: readonly string[] = [
   CHECKS_UNFINISHED, JUDGE_PARTIAL_CHECK, JUDGE_UNAVAILABLE_CHECK, JUDGE_UNUSABLE_CHECK,
 ];
 
+/** `answerIsText`: the response is the text of the answer itself, and not JSON it is in. */
 export async function runPipeline(
   requestText: string,
   responseText: string | null,
   config: AuliteConfig,
+  answerIsText = false,
 ): Promise<RiskResult> {
   const allChecks: CheckResult[] = [];
 
@@ -46,7 +48,7 @@ export async function runPipeline(
       logger.debug("Triggering LLM Judge", { reason: level1MaxScore > 0 ? "level1_flag" : "sample" });
 
       const limit = config.analysis.llmJudge.maxCharacters ?? DEFAULT_JUDGED_CHARACTERS;
-      const judged = judgedText(requestText, responseText || null, limit);
+      const judged = judgedText(requestText, responseText || null, limit, answerIsText);
       const judgeResult = await checkLlmJudge(
         judged.text,
         anthropicConfig.apiKey,

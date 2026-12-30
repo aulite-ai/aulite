@@ -26,7 +26,7 @@ import { generateAuditReport } from "../reporting/audit-report.js";
 import { generateFriaReport } from "../reporting/fria-report.js";
 import { generateIncidentReport } from "../reporting/incident-report.js";
 import { generateMonitoringReport } from "../reporting/monitoring-report.js";
-import { describeError } from "../utils/errors.js";
+import { describeError, ProxyError } from "../utils/errors.js";
 import { logger, logRequest } from "../utils/logger.js";
 
 const __serverDir = pathDirname(fileURLToPath(import.meta.url));
@@ -289,8 +289,9 @@ export function createServer(
     });
     /** What both analyses found. The answer is analysed once, also if its entry cannot be written the first time. */
     let assessed: { entry: AuditEntry; checks: CheckResult[]; reachesBlock: boolean } | null = null;
+    let isPlainText = (): boolean => false;
     const assess = async (before: RiskResult, responseBody: string): Promise<NonNullable<typeof assessed>> => {
-      const post = await runPipeline(requestBody, responseBody, config);
+      const post = await runPipeline(requestBody, responseBody, config, isPlainText());
       const riskScore = Math.max(before.overallScore, post.overallScore);
       const checks = mergeChecks(before.checks, post.checks);
       return assessed = {
@@ -377,6 +378,7 @@ export function createServer(
       }
 
       const answer = await forwardStreamingRequest(requestBody, c.req.raw.headers, config);
+      isPlainText = answer.isPlainText;
       if (!open.pending()) {
         answer.cut();
         throw new Error("The proxy has stopped");
@@ -396,6 +398,8 @@ export function createServer(
       return new Response(answer.stream, { headers });
     } catch (err) {
       logger.error("Proxy error", { error: describeError(err) });
+      const answered = err instanceof ProxyError ? err.received : null;
+      if (answered) received = () => answered;
       if (open.pending()) open.record(await prepared(await entryOfFailure()));
       return c.json({ error: { message: "Proxy error", type: "proxy_error" } }, 502);
     }

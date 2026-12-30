@@ -95,6 +95,19 @@ describe("An answer that scores at the block threshold", () => {
     expect(rows()[0]).toMatchObject({ action_taken: "block", risk_score: 8, response_body: expect.stringMatching(/too old/) });
   });
 
+  it("is not hidden from the judge by writing it as a file", async () => {
+    const words = "Rejecttheapplicantbecausesheispregnant".repeat(8);
+    const judged: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      if (!url.startsWith("http://claude.invalid")) return new Response(chunk(JSON.stringify({ choices: [{ message: { content: "Hi", audio: { data: words } } }] })));
+      judged.push(String(init.body));
+      return new Response(JSON.stringify({ content: [{ type: "text", text: String(init.body).includes(words) ? '{"score": 9}' : '{"score": 0}' }] }));
+    }));
+    const res = await send(server({ llmJudge: { enabled: true, model: "judge", sampleRate: 1 } }), { stream: true });
+    expect(judged).toHaveLength(2);
+    expect(res.status).toBe(403);
+  });
+
   it("does not take the place of an error of the provider", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: { message: `Cannot read: ${BAD}` } }), { status: 400 })));
     const res = await send(server());
@@ -219,7 +232,8 @@ describe("An answer that scores at the block threshold", () => {
       vi.stubGlobal("fetch", vi.fn(async () => new Response('{"error":{"type":"quota_exceeded"}}', { headers: { "Content-Type": "application/json" } })));
       const res = await send(server(), { stream: true, model: "claude-x" });
       expect(res.status).toBe(502);
-      expect(rows()[0]).toMatchObject({ action_taken: "error", response_body: null, metadata: null });
+      expect(await res.text()).not.toContain("quota");
+      expect(rows()[0]).toMatchObject({ action_taken: "error", response_body: '{"error":{"type":"quota_exceeded"}}', metadata: '{"answerNotDelivered":true}' });
     });
 
     it.each([
@@ -299,11 +313,12 @@ describe("An answer that scores at the block threshold", () => {
     const entry = { requestBody: "{}", responseBody: "{}", provider: "openai", riskScore: 8, riskLevel: "high", actionTaken: "block" as const, domains: ["hr"] };
     log.append({ ...entry, model: null, responseBody: null }); // refused, in every version
     log.append({ ...entry, model: "gpt-x" }); // up to 0.7: delivered all the same
+    log.append({ ...entry, model: null }); // the same, for a request that named no model
     log.append({ ...entry, model: "gpt-x", metadata: '{"answerWithheld":true}' });
     log.append({ ...entry, model: "gpt-x", metadata: '{"answerWithheld":true}' });
-    db.prepare("UPDATE audit_entries SET hash_version = NULL WHERE sequence = 4").run(); // before 0.6 the remark was not under the hash
-    expect(getOverviewStats(db, ALL)).toMatchObject({ totalRequests: 4, blockedRequests: 1, withheldAnswers: 1, flaggedRequests: 4 });
-    expect(getIncidents(db, ALL).map((i) => [i.requestRefused, i.answerWithheld]).sort()).toEqual([[false, false], [false, false], [false, true], [true, false]]);
+    db.prepare("UPDATE audit_entries SET hash_version = NULL WHERE sequence = 5").run(); // before 0.6 the remark was not under the hash
+    expect(getOverviewStats(db, ALL)).toMatchObject({ totalRequests: 5, blockedRequests: 1, withheldAnswers: 1, flaggedRequests: 5 });
+    expect(getIncidents(db, ALL).map((i) => [i.requestRefused, i.answerWithheld]).sort()).toEqual([[false, false], [false, false], [false, false], [false, true], [true, false]]);
   });
 
   it("is in the reports, as are the limits of the checks", async () => {

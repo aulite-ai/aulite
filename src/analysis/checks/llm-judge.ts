@@ -137,7 +137,7 @@ function takeApart(requestBody: string): { messages: string; rest: string; files
   }
 }
 
-/** An answer without its files. It is JSON if it was not streamed, or if there is more in it than text. */
+/** An answer in JSON without its files. That is one that was not streamed, or that has more in it than text. */
 function answerWithoutFiles(answer: string): { answer: string; files: boolean } {
   try {
     const parsed = /^\s*\{/.test(answer) ? parseRequest(answer) : null;
@@ -159,18 +159,19 @@ export interface JudgedText {
 
 /**
  * What the judge is shown of an interaction: all of it but the files, as far as
- * the limit allows.
+ * the limit allows. With `answerIsText`, the answer is nothing but words: a
+ * model can write what looks like JSON with a file in it.
  *
  * Of a text over the limit it gets the parts that say most. The answer may take
  * half of the room, or what the request leaves. Of the request, the messages
  * come first, and of these the start (the instructions) and the end (what is
  * asked now). Definitions of tools and parameters get what is left.
  */
-export function judgedText(requestBody: string, answer: string | null, limit: number): JudgedText {
+export function judgedText(requestBody: string, answer: string | null, limit: number, answerIsText = false): JudgedText {
   const join = (request: string): string => (answer === null ? request : `${request}\n---\n${answer}`);
   const { messages, rest, files: filesSent } = takeApart(requestBody) ?? { messages: requestBody, rest: "", files: false };
   let files = filesSent;
-  if (answer !== null) {
+  if (answer !== null && !answerIsText) {
     const stripped = answerWithoutFiles(answer);
     answer = stripped.answer;
     files ||= stripped.files;

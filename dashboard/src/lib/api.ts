@@ -39,10 +39,17 @@ export interface IncidentRecord {
   riskLevel: string;
   actionTaken: string;
   answerWithheld: boolean;
+  requestRefused: boolean;
   provider: string;
   model: string | null;
   domains: string;
   checksJson: string;
+}
+
+/** Versions before 0.8 recorded an answer that scored for blocking as "block" and delivered it. */
+export function actionLabel({ actionTaken, answerWithheld, requestRefused }: IncidentRecord): string {
+  if (answerWithheld) return "ANSWER WITHHELD";
+  return actionTaken === "block" && !requestRefused ? "BLOCK (DELIVERED)" : actionTaken.toUpperCase();
 }
 
 export interface FullStats {

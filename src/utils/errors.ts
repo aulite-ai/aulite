@@ -1,6 +1,11 @@
 /** An error with a message Aulite wrote itself. It must not contain anything from a request. */
 export class ProxyError extends Error {
   override name = "ProxyError";
+
+  /** `received` is what a provider answered, if it cannot be delivered. It is for the audit log only. */
+  constructor(message: string, readonly received: string | null = null) {
+    super(message);
+  }
 }
 
 /**

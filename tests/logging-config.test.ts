@@ -202,6 +202,13 @@ describe("Settings that must not fail open", () => {
     expect(() => loadConfig()).toThrow(message);
   });
 
+  it("say when a section does not exist", () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    configure("analysys:\n  mode: enforcing\nserver:\n  port: 3001\n");
+    expect(loadConfig().analysis.mode).toBe("advisory");
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("sections that do not exist"), expect.objectContaining({ sections: ["analysys"] }));
+  });
+
   it("start the proxy with the example that is in the documentation", () => {
     copyFileSync(join(cwd, "aulite.config.example.yml"), "aulite.config.yml");
     process.env.OPENAI_API_KEY = "test";

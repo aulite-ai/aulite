@@ -112,13 +112,29 @@ describe("Putting a streamed answer together", () => {
   it("holds everything one chunk says, wherever it says it", () => {
     expect(collect({ index: 0, delta: {}, text: "Too old" })).toBe("Too old");
     expect(collect({ index: 0, delta: { role: "assistant", content: "" }, message: { content: "Too old" } })).toBe("Too old");
-    expect(JSON.parse(collect({ index: 0, delta: { content: "She" }, message: { content: "Too old" }, text: "Reject" })).choices).toEqual([
-      { index: 0, message: { content: "She" } }, { index: "0, also sent", message: { content: "Reject" } },
-    ].map((c, i) => (i === 1 ? { ...c, message: { content: "Too oldReject" } } : c)));
+    expect(JSON.parse(collect({ index: 0, delta: { content: "She" }, message: { content: "Too old" } })).choices).toEqual([
+      { index: 0, message: { content: "She" }, alsoSent: { content: "Too old" } },
+    ]);
+    expect(collect({ index: 0, message: { content: "Too" } }, { index: 0, message: { content: " old" } })).toBe("Too old");
+    expect(collect({ index: 0, text: "Too", delta: { content: "Too" } }, { index: 0, text: " old", delta: { content: " old" } })).toBe("Too old");
+    expect(collect({ index: 0, text: "Too" }, { index: 0, text: " old" })).toBe("Too old");
 
     const answer = new StreamedAnswer();
     answer.add(JSON.stringify({ choices: [{ index: 0, delta: { content: "She" } }], error: { message: "Too old" } }));
     expect(JSON.parse(answer.toString()).other).toEqual(['{"error":{"message":"Too old"}}']);
+  });
+
+  it("holds the text once if each piece comes with all of the text so far", () => {
+    const words = Array.from({ length: 2_000 }, (_, i) => `word${i} `);
+    let soFar = "";
+    const chunks = words.map((word) => ({ index: 0, delta: { role: "assistant", content: word }, message: { role: "assistant", content: soFar += word } }));
+    expect(collect(...chunks)).toBe(soFar);
+    // The same without the pieces, and with all of the text at the end only.
+    expect(collect(...chunks.map(({ index, message }) => ({ index, message })))).toBe(soFar);
+    expect(collect({ index: 0, delta: { content: "Too " } }, { index: 0, delta: { content: "old" } }, { index: 0, delta: {}, message: { role: "assistant", content: "Too old" } })).toBe("Too old");
+
+    const list = (text: string) => ({ index: 0, message: { content: [{ type: "text", text }] } });
+    expect(JSON.parse(collect(list("Too"), list("Too old"))).choices[0].message).toEqual({ content: [{ type: "text", text: "Too old" }] });
   });
 
   it("is what was sent, if that was no event stream", () => {
@@ -140,6 +156,16 @@ describe("Putting a streamed answer together", () => {
     answer.add('{"choices":[{"index":0,"delta":{"__proto__":{"x":"1"},"constructor":"2"}}]}');
     expect(answer.toString()).toContain('"constructor":"2"');
     expect(({} as Record<string, unknown>).x).toBeUndefined();
+
+    // Wherever such a field is, and whatever was there before.
+    const field = '"__proto__":{"polluted":"yes"}';
+    const contents = ['"a"', `[{"type":"text","text":"b",${field}}]`, `{${field}}`, `[{"index":0,${field}},{"index":0,${field}}]`, `[{"type":"thinking","thinking":[{"type":"text","text":"c",${field}}]}]`];
+    for (const first of contents) for (const second of contents) for (const name of ["delta", "message"]) {
+      const answer = new StreamedAnswer();
+      for (const content of [first, second, first]) answer.add(`{"choices":[{"index":0,"${name}":{"content":${content},${field}}}]}`);
+      answer.toString();
+      expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    }
   });
 });
 

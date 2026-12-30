@@ -89,7 +89,9 @@ export function generateIncidentReport(db: Database.Database, range: DateRange):
     keyValue(doc, "Entry ID", incident.id);
     keyValue(doc, "Timestamp", incident.timestamp);
     riskBadge(doc, incident.riskScore, `Risk Level: ${incident.riskLevel.toUpperCase()}`);
-    keyValue(doc, "Action Taken", incident.actionTaken.toUpperCase() + (incident.answerWithheld ? " (answer withheld)" : ""));
+    const delivered = incident.actionTaken === "block" && !incident.requestRefused && !incident.answerWithheld;
+    const remark = incident.answerWithheld ? " (answer withheld)" : delivered ? " (recorded by a version that delivered the answer)" : "";
+    keyValue(doc, "Action Taken", incident.actionTaken.toUpperCase() + remark);
     keyValue(doc, "Provider", incident.provider);
     keyValue(doc, "Model", incident.model ?? "—");
 
