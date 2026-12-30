@@ -93,10 +93,10 @@ curl -o audit.pdf http://localhost:3000/api/reports/audit
 ## How it works
 
 ```mermaid
-flowchart LR
-    app["Your application"] -->|"OpenAI format"| aulite["Aulite"]
-    aulite -->|"allowed requests"| provider["OpenAI, Anthropic, Azure,<br/>or your own model"]
-    aulite --> log[("Audit log<br/>on your disk")]
+flowchart TB
+    app["Your application"] -->|"requests in OpenAI format"| aulite["Aulite"]
+    aulite -->|"allowed requests"| provider["AI provider"]
+    aulite -->|"every request"| log[("Audit log")]
     log --> dashboard["Dashboard"]
     log --> reports["PDF reports"]
 ```
