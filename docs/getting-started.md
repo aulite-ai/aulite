@@ -12,11 +12,13 @@ docker run -d \
   el1ght/aulite
 ```
 
-## Quick Start (npm)
+## Quick Start (from source)
+
+Aulite is not published on npm. [Build it from source](./installation.md#build-from-source), then:
 
 ```bash
-npx aulite init    # interactive setup wizard
-npx aulite start   # start the proxy
+node dist/cli.js init    # interactive setup
+node dist/cli.js start   # start the proxy
 ```
 
 ## Connect Your Application
@@ -48,7 +50,7 @@ That's it. Your application works exactly as before — Aulite transparently pro
 
 ## Next Steps
 
-- [Installation](./installation.md) — Docker, npm, and build from source
+- [Installation](./installation.md) — Docker and build from source
 - [Configuration](./configuration.md) — all config options
 - [Providers](./providers.md) — OpenAI, Anthropic, Azure, Ollama setup
 - [Domains](./domains.md) — 8 compliance domains explained
