@@ -59,23 +59,29 @@ const MIN_FILE_LENGTH = 256;
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 
+/** Parts inside parts: a result of a tool, with a document in it, with an image in it. */
+const MAX_PART_DEPTH = 4;
+
 /**
  * A part of a message without the content of its file, which the judge cannot
  * read and which would take the place of the words. It is a file because of the
  * field it is in: words written without spaces look like base64 as well. A file
  * can also be named by an address or an id. `found` is called for each.
  */
-function withoutFile(part: unknown, found: () => void): unknown {
-  if (!isObject(part)) return part;
-  if (part.type === "tool_result" && Array.isArray(part.content)) {
-    const content = part.content.map((inner) => (isObject(inner) && inner.type !== "tool_result" ? withoutFile(inner, found) : inner));
-    return { ...part, content };
-  }
+function withoutFile(part: unknown, found: () => void, depth = 0): unknown {
+  if (!isObject(part) || depth >= MAX_PART_DEPTH) return part;
+  const inside = (parts: unknown[]): unknown[] => parts.map((inner) => withoutFile(inner, found, depth + 1));
+  if (part.type === "tool_result" && Array.isArray(part.content)) return { ...part, content: inside(part.content) };
+
   const [holderName, field] = FILE_FIELDS.get(part.type) ?? [];
   if (holderName === undefined || field === undefined) return part;
   const holder = part[holderName];
-  // The source of a document can also be plain text, which the judge reads.
-  if (!isObject(holder) || holder.type === "text" || holder.type === "content") return part;
+  if (!isObject(holder)) return part;
+  // A document can also be plain text, which the judge reads, or consist of parts.
+  if (part.type === "document" && holder.type === "text") return part;
+  if (part.type === "document" && holder.type === "content") {
+    return Array.isArray(holder.content) ? { ...part, source: { ...holder, content: inside(holder.content) } } : part;
+  }
   found();
   const value = holder[field];
   if (typeof value !== "string") return part;

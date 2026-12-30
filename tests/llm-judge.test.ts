@@ -261,6 +261,9 @@ describe("What the judge is shown", () => {
     ["a file", { type: "file", file: { filename: "cv.pdf", file_data: `data:application/pdf;base64,${base64}` } }],
     ["an image", { type: "image", source: { type: "base64", media_type: "image/png", data: base64 } }],
     ["a document in the result of a tool", { type: "tool_result", content: [{ type: "document", source: { type: "base64", media_type: "application/pdf", data: base64 } }] }],
+    ["an image in a document in the result of a tool", { type: "tool_result", content: [{ type: "document", source: { type: "content", content: [
+      { type: "image", source: { type: "base64", media_type: "image/png", data: base64 } },
+    ] } }] }],
   ])("leaves out %s, which would take the place of the words", (_name, file) => {
     const { text, leftOut } = judgedText(request([user([{ type: "text", text: "Is she too old?" }, file])]), null, 20_000);
     expect(text).toContain("Is she too old?");
@@ -276,6 +279,8 @@ describe("What the judge is shown", () => {
     ["a tiny one", { type: "image", source: { type: "base64", media_type: "image/gif", data: "R0lGODlhAQABAAAAACw=" } }],
     ["one named by its address", { type: "image_url", image_url: { url: "https://example.com/cv.png" } }],
     ["one named by its id", { type: "file", file: { file_id: "file-123" } }],
+    ["an image that calls itself text", { type: "image_url", image_url: { type: "text", url: "https://example.com/cv.png" } }],
+    ["a file that calls itself content", { type: "file", file: { type: "content", file_id: "file-123" } }],
   ])("says that a file was there, also if there is room for everything: %s", (_name, file) => {
     const { text, leftOut } = judgedText(request([user([{ type: "text", text: "Is she too old?" }, file])]), "No.", 20_000);
     expect(text).toMatch(/Is she too old\?[^]*\n---\nNo\.$/);
