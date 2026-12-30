@@ -76,7 +76,9 @@ curl http://localhost:3000/v1/chat/completions \
 **3. See what was recorded.** Open `http://localhost:3000`, check the log, and get a report.
 
 ```bash
-curl http://localhost:3000/verify                                  # {"valid":true,"entriesChecked":1}
+curl http://localhost:3000/verify
+# {"valid":true,"entriesChecked":1}
+
 curl -o audit.pdf http://localhost:3000/api/reports/audit
 ```
 
@@ -86,7 +88,7 @@ curl -o audit.pdf http://localhost:3000/api/reports/audit
 <sub>Every detection names the words that matched and the provision they relate to</sub>
 </div>
 
-Before others can reach it, set [API keys](docs/configuration.md) and read [Self-Hosting](docs/self-hosting.md).
+> Before others can reach it, set [API keys](docs/configuration.md) and read [Self-Hosting](docs/self-hosting.md).
 
 ## How it works
 
@@ -151,7 +153,7 @@ The rules look at the context: "single-threaded" is fine, "is the candidate sing
 
 ## Limits
 
-- **The rules alone miss most free wording**, and everything that is not in English. Turn on the judge if that matters to you.
+- **The rules alone miss most free wording**, and wording in other languages than English. Turn on the judge if that matters to you.
 - **Files are not checked.** Images and PDFs in a request are forwarded unread.
 - **Streamed answers are checked after they were delivered**, unless you let Aulite withhold answers.
 - **A detection is a match, not a breach of the law**, and no detection is no proof of compliance. Aulite is a tool, not legal advice: using it does not by itself make a system compliant.
@@ -160,11 +162,11 @@ The rules look at the context: "single-threaded" is fine, "is the candidate sing
 
 The AI Act, Regulation (EU) 2024/1689, as amended by Regulation (EU) 2026/1744:
 
-| Since or from | What |
+| When | What |
 |---|---|
-| Already applies | Prohibited practices (Art. 5), transparency (Art. 50) |
-| 2 December 2026 | Two more prohibitions: intimate imagery of an identifiable person without consent, and child sexual abuse material |
-| **2 December 2027** | High-risk systems of Annex III, such as hiring, credit scoring and insurance: logs (Art. 12), and the duties of deployers to keep them and to monitor the system (Art. 26) |
+| In force now | Prohibited practices (Art. 5), transparency (Art. 50) |
+| Since 2 December 2026 | Two more prohibitions: intimate imagery of an identifiable person without consent, and child sexual abuse material |
+| **From 2 December 2027** | High-risk systems of Annex III, such as hiring, credit scoring and insurance: logs (Art. 12), and the duties of deployers to keep them and to monitor the system (Art. 26) |
 
 High-risk systems already in use by then are covered only after a significant change of their design; those of public authorities by 2 August 2030 in any case. Fines go up to EUR 35 million or 7% of worldwide turnover for prohibited practices, and up to EUR 15 million or 3% for breaches of the duties of providers and deployers (Art. 99).
 
