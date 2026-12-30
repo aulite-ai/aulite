@@ -2,6 +2,7 @@ import type Database from "better-sqlite3";
 import { createDoc, header, sectionTitle, paragraph, keyValue, table, footer } from "./pdf.js";
 import { getOverviewStats, getTopCategories, getTopArticleViolations, getTimeSeries, getProviderStats, getContentPackUsage, getContentUsage, getSubscriberUsage, type ContentUsage, type DateRange } from "./stats.js";
 import { DETECTION_NOTE, REFERENCE_NOTE, REGULATION, RETENTION } from "./legal.js";
+import { remarks } from "./remarks.js";
 import { listAnchors, verifyAnchorsAgainstChain } from "../logging/anchor.js";
 import { verifyChain } from "../logging/audit-log.js";
 import {
@@ -85,6 +86,7 @@ export function generateAuditReport(
   keyValue(doc, "Total Requests Monitored", overview.totalRequests);
   keyValue(doc, "Requests Flagged", overview.flaggedRequests);
   keyValue(doc, "Requests Blocked (Enforcing Mode)", overview.blockedRequests);
+  if (overview.withheldAnswers > 0) keyValue(doc, "Answers Withheld (Enforcing Mode)", overview.withheldAnswers);
   keyValue(doc, "Clean Requests", overview.passedRequests);
   keyValue(doc, "Average Risk Score", `${overview.avgRiskScore} / 10`);
   keyValue(doc, "Maximum Risk Score", `${overview.maxRiskScore} / 10`);
@@ -127,6 +129,7 @@ export function generateAuditReport(
   } else {
     paragraph(doc, "No detections in this period.");
   }
+  remarks(doc, db, range);
 
   sectionTitle(doc, "4. Detections by Related Provision");
   paragraph(doc,

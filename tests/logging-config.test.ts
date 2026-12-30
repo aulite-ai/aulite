@@ -118,8 +118,80 @@ describe("Limits of the checks and of a request", () => {
     expect(() => loadConfig()).toThrow(/analysis\.checkTimeoutSeconds must be a number above 0 and up to 600/);
   });
 
+  it("include how much the judge is shown", () => {
+    const shown = () => loadConfig().analysis.llmJudge.maxCharacters;
+    expect(shown()).toBe(20_000);
+    writeFileSync("aulite.config.yml", "analysis:\n  llmJudge:\n    enabled: true\n");
+    expect(shown()).toBe(20_000);
+    writeFileSync("aulite.config.yml", "analysis:\n  llmJudge:\n    maxCharacters: 50000\n");
+    expect(shown()).toBe(50_000);
+    writeFileSync("aulite.config.yml", "analysis:\n  llmJudge:\n    maxCharacters: 0\n");
+    expect(shown).toThrow(/llmJudge\.maxCharacters must be a number above 0/);
+  });
+
   it("do not start the proxy with an unreadable value in the environment", () => {
     process.env.AULITE_CHECK_TIMEOUT_SECONDS = "30s";
     expect(() => loadConfig()).toThrow(/checkTimeoutSeconds must be a number/);
+  });
+});
+
+describe("Settings that must not fail open", () => {
+  const saved = { ...process.env };
+  const cwd = process.cwd();
+  let dir: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "aulite-switches-"));
+    process.chdir(dir);
+    process.env.ANTHROPIC_API_KEY = "test";
+    delete process.env.AULITE_WITHHOLD_ANSWERS;
+    delete process.env.AULITE_HOST;
+  });
+  afterEach(() => {
+    process.chdir(cwd);
+    process.env = { ...saved };
+    rmSync(dir, { recursive: true, force: true });
+    vi.restoreAllMocks();
+  });
+  const configure = (yaml: string) => writeFileSync("aulite.config.yml", yaml);
+  const withheld = () => loadConfig().analysis.withholdAnswers;
+
+  it("withhold answers only when told to, in the file or in the environment first", () => {
+    expect(withheld()).toBe(false);
+    configure("analysis:\n  mode: enforcing\n  withholdAnswers: true\n");
+    expect(withheld()).toBe(true);
+    process.env.AULITE_WITHHOLD_ANSWERS = "false";
+    expect(withheld()).toBe(false);
+    process.env.AULITE_WITHHOLD_ANSWERS = "";
+    expect(withheld()).toBe(true);
+    configure("analysis:\n  mode: enforcing\n");
+    process.env.AULITE_WITHHOLD_ANSWERS = "true";
+    expect(withheld()).toBe(true);
+  });
+
+  it.each(["yes", "1", "'on'", ""])("do not start the proxy with withholdAnswers: %j", (value) => {
+    configure(`analysis:\n  mode: enforcing\n  withholdAnswers: ${value}\n`);
+    expect(() => loadConfig()).toThrow(/analysis\.withholdAnswers must be true or false/);
+  });
+
+  it("say that nothing is withheld in advisory mode", () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    configure("analysis:\n  withholdAnswers: true\n");
+    loadConfig();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("no effect in advisory mode"));
+  });
+
+  it.each(["enforce", "Enforcing", "", "true"])("do not start the proxy with mode: %j", (mode) => {
+    configure(`analysis:\n  mode: ${mode}\n`);
+    expect(() => loadConfig()).toThrow(/analysis\.mode must be advisory or enforcing/);
+  });
+
+  it("do not listen everywhere because the address is missing", () => {
+    expect(loadConfig().server.host).toBe("0.0.0.0");
+    process.env.AULITE_HOST = "127.0.0.1";
+    expect(loadConfig().server.host).toBe("127.0.0.1");
+    delete process.env.AULITE_HOST;
+    configure("server:\n  host:\n");
+    expect(() => loadConfig()).toThrow(/server\.host must be an address/);
   });
 });

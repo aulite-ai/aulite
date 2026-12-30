@@ -4,6 +4,20 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 
 ## Unreleased
 
+### Added
+- **Answers can be withheld.** With `analysis.withholdAnswers: true` (or `AULITE_WITHHOLD_ANSWERS=true`) in enforcing mode, an answer that scores at the `block` threshold is not delivered: the client gets HTTP 403 with the type `answer_withheld`. Streamed answers then arrive in one piece, because nothing may leave before all of it is checked. It is off by default. [What to know before you turn it on](docs/configuration.md#withholding-answers)
+- `analysis.llmJudge.maxCharacters`: how much of a text the LLM judge is shown, 20,000 characters by default.
+- The entry says when the judge was shown only part of a text (`llm-judge-partial`, a remark with score 0). The audit and the monitoring report count these entries, and those where the judge gave no answer.
+- The reports, `/api/stats` and the dashboard show withheld answers apart from blocked requests. `/health` shows `withholdAnswers`.
+
+### Changed
+- **The LLM judge reads more, and the right parts.** It was shown the first 4,000 characters of a request and its answer. After a long system prompt it never saw the user's message or the answer, and nothing said so. Now it is shown up to 20,000 characters: of a longer text the start and the end of the messages and of the answer, without images and other files. **A judged long text costs more**: 2 to 3 cents at 20,000 characters, by our estimate. Set `maxCharacters: 4000` for about the old cost.
+- A value of `analysis.mode` other than `advisory` and `enforcing` stops startup. Before, a typing error such as `enforce` meant that nothing was blocked. An empty `server.host` stops startup too.
+- Remarks without a score, such as `llm-judge-unavailable`, are no longer counted as detections in reports and statistics.
+
+### Fixed
+- **`server.host` and `AULITE_HOST` had no effect.** Aulite listened on all addresses of the machine, also with `127.0.0.1`. If you set one of them to another address than `0.0.0.0`, check that your clients use it: Aulite now listens there and nowhere else. The default is unchanged.
+
 ## 0.8.0 "Docket" — 2026-12-29
 
 The bundled rules are now `aulite-community` `2026.12.5`.

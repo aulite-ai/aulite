@@ -81,6 +81,7 @@ export function createServer(
   auditLog.setContentPack(contentPackStamp(contentPack));
   const logContent = config.logging.content ?? "full";
   auditLog.setContentMode(logContent);
+  const withholdAnswers = config.analysis.mode === "enforcing" && config.analysis.withholdAnswers === true;
 
   // Whose evidence this is. A certificate only counts together with the
   // deployment's own signing key, which it names. Read once; judged again at
@@ -220,6 +221,7 @@ export function createServer(
       contentRetentionDays: config.logging.contentRetentionDays ?? null,
       checkTimeoutSeconds: checkLimitMs(config) / 1000,
       maxBodyMb,
+      withholdAnswers,
       auth: !!config.auth?.apiKeys?.length,
       rateLimit: config.rateLimit?.requestsPerMinute ?? null,
     });
@@ -298,28 +300,38 @@ export function createServer(
         return refusedNow;
       }
 
-      /** Record an answer with what both analyses found. */
-      const complete = async (responseBody: string, status: number, write: (entry: AuditEntry) => void): Promise<void> => {
+      /** Record an answer with what both analyses found. Returns the reply to send in its place, if it is to be withheld. */
+      const complete = async (responseBody: string, status: number, write: (entry: AuditEntry) => void): Promise<Response | null> => {
         const post = await runPipeline(requestBody, responseBody, config);
         const riskScore = Math.max(preAnalysis.overallScore, post.overallScore);
         const riskLevel = scoreToLevel(riskScore);
-        const actionTaken = actionAfterDelivery(preAnalysis.action, post.action);
+        const withheld = withholdAnswers && post.action === "block";
+        const actionTaken = withheld ? "block" : actionAfterDelivery(preAnalysis.action, post.action);
         const checks = mergeChecks(preAnalysis.checks, post.checks);
         write(await prepared({
           requestBody, responseBody, ...sentTo, riskScore, riskLevel, actionTaken,
           checksJson: JSON.stringify(checks), domains,
           // A request with this score would have been blocked, so the entry is listed with the incidents.
-          ...(post.action === "block" ? { metadata: JSON.stringify({ scoredForBlocking: true }) } : {}),
+          ...(post.action === "block" ? { metadata: JSON.stringify(withheld ? { answerWithheld: true } : { scoredForBlocking: true }) } : {}),
         }));
-        log(status, riskScore, riskLevel, actionTaken, checks.length);
+        log(withheld ? 403 : status, riskScore, riskLevel, actionTaken, checks.length);
+        if (!withheld) return null;
+        return c.json({
+          error: {
+            message: "Answer withheld by Aulite compliance proxy",
+            type: "answer_withheld",
+            // The passages that matched, and what the judge says about them, would tell what was withheld.
+            details: checks.map((ch) => ({ check: ch.check, score: ch.riskScore, details: ch.details, articleRef: ch.articleRef })),
+          },
+        }, 403);
       };
 
       sentTo = routeOf(request, config);
       if (request.stream !== true) {
         const { responseBody, statusCode } = await forwardRequest(requestBody, c.req.raw.headers, config);
         // Written before the answer is delivered: if this fails, so does the request.
-        await complete(responseBody, statusCode, open.write);
-        return c.body(responseBody, statusCode as 200, { "Content-Type": "application/json" });
+        const withheld = await complete(responseBody, statusCode, open.write);
+        return withheld ?? c.body(responseBody, statusCode as 200, { "Content-Type": "application/json" });
       }
 
       const answer = await forwardStreamingRequest(requestBody, c.req.raw.headers, config);
@@ -327,14 +339,18 @@ export function createServer(
         answer.cut();
         throw new Error("The proxy has stopped");
       }
+      const headers = { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "keep-alive" };
+      if (withholdAnswers) {
+        // Nothing may leave before all of it is checked, so this is handled like an answer in one piece.
+        const held = await new Response(answer.stream).arrayBuffer();
+        return await complete(await answer.contentPromise, 200, open.write) ?? new Response(held, { headers });
+      }
       streamed = answer;
       answer.contentPromise.then((text) => complete(text, 200, open.record)).catch((err) => {
         logger.error("Could not analyse a streamed answer", { error: describeError(err) });
         open.record(preparedNow(entrySoFar({ answerNotAnalysed: true })));
       });
-      return new Response(answer.stream, {
-        headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "keep-alive" },
-      });
+      return new Response(answer.stream, { headers });
     } catch (err) {
       logger.error("Proxy error", { error: describeError(err) });
       open.record(await prepared(entrySoFar()));

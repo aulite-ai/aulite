@@ -19,7 +19,7 @@ OpenAI-compatible chat completions endpoint. Forwards requests to the configured
 **Responses:**
 - `200` — proxied successfully
 - `400` — the request body is not a JSON object; it is recorded and not forwarded
-- `403` — blocked by compliance check (enforcing mode)
+- `403` — the request was blocked (`compliance_violation`), or its answer was withheld (`answer_withheld`); enforcing mode only
 - `401` — invalid or missing API key
 - `413` — the request body is larger than `server.maxBodyMb`; it is neither recorded nor forwarded
 - `429` — rate limit exceeded
@@ -39,6 +39,27 @@ OpenAI-compatible chat completions endpoint. Forwards requests to the configured
         "score": 10,
         "details": "[prohibited_emotion] Matched 1 passage(s). AI Act Art. 5(1)(f) Matched text: \"facial expression analysis\".",
         "articleRef": "AI Act Art. 5(1)(f)"
+      }
+    ]
+  }
+}
+```
+
+### Withheld Answer (403)
+
+Only with [`analysis.withholdAnswers`](configuration.md#withholding-answers). The provider has answered, and the answer scored at the `block` threshold. The details name the findings and do not quote the text they were found in. The reply is JSON for streamed requests as well.
+
+```json
+{
+  "error": {
+    "message": "Answer withheld by Aulite compliance proxy",
+    "type": "answer_withheld",
+    "details": [
+      {
+        "check": "keywords",
+        "score": 8,
+        "details": "[discrimination_age] Matched 1 passage(s). Dir. 2000/78/EC; EU Charter Art. 21 — Age discrimination",
+        "articleRef": "Dir. 2000/78/EC; EU Charter Art. 21 — Age discrimination"
       }
     ]
   }
@@ -73,6 +94,7 @@ Returns system status.
   "contentRetentionDays": null,
   "checkTimeoutSeconds": 30,
   "maxBodyMb": 10,
+  "withholdAnswers": false,
   "auth": true,
   "rateLimit": 60
 }
@@ -103,7 +125,7 @@ Returns compliance statistics for the dashboard.
 
 A value in any other form is ignored and the default is used.
 
-**Response:** JSON with `overview`, `topCategories`, `topArticles`, `timeSeries`, `providers`, `incidents`.
+**Response:** JSON with `overview`, `topCategories`, `topArticles`, `timeSeries`, `providers`, `incidents`. In `overview`, `blockedRequests` counts requests that were refused and `withheldAnswers` those whose answer was not delivered.
 
 ## Reports
 
@@ -121,7 +143,7 @@ Generates an Art. 27 Fundamental Rights Impact Assessment draft (PDF).
 
 ### GET /api/reports/incidents
 
-Generates a list of the requests that were blocked or scored 7 or higher (PDF), for a person to assess as possible serious incidents (Art. 73).
+Generates a list of the requests that were blocked, had their answer withheld or scored 7 or higher (PDF), for a person to assess as possible serious incidents (Art. 73).
 
 ### GET /api/reports/monitoring
 

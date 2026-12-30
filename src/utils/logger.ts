@@ -139,11 +139,12 @@ export function printBanner(opts: {
     return;
   }
 
+  const address = opts.host === "0.0.0.0" || opts.host === "::" ? "localhost" : opts.host.includes(":") ? `[${opts.host}]` : opts.host;
   const lines = [
     "",
     `  ${c.bold}${c.green}AULITE${c.reset} ${c.dim}v${opts.version}${opts.codename ? ` "${opts.codename}"` : ""}${c.reset}`,
     "",
-    `  ${ICONS.arrow}  ${c.bold}Local:${c.reset}    ${c.cyan}http://localhost:${c.bold}${opts.port}${c.reset}`,
+    `  ${ICONS.arrow}  ${c.bold}Local:${c.reset}    ${c.cyan}http://${address}:${c.bold}${opts.port}${c.reset}`,
     `  ${ICONS.arrow}  ${c.bold}Provider:${c.reset} ${opts.provider}`,
     `  ${ICONS.arrow}  ${c.bold}Mode:${c.reset}     ${opts.mode === "enforcing" ? `${c.red}${opts.mode}${c.reset}` : opts.mode}`,
     `  ${ICONS.arrow}  ${c.bold}Domains:${c.reset}  ${opts.domains.join(", ")} ${c.dim}(${opts.rulesLoaded} rules)${c.reset}`,
@@ -161,7 +162,7 @@ export function printBanner(opts: {
   }
 
   if (opts.dashboard) {
-    lines.push(`  ${ICONS.arrow}  ${c.bold}Dashboard:${c.reset} ${c.cyan}http://localhost:${c.bold}${opts.port}${c.reset}`);
+    lines.push(`  ${ICONS.arrow}  ${c.bold}Dashboard:${c.reset} ${c.cyan}http://${address}:${c.bold}${opts.port}${c.reset}`);
   }
 
   lines.push("");
@@ -206,7 +207,7 @@ export function logRequest(opts: {
     }
 
     if (opts.checks && opts.checks > 0) {
-      line += ` ${c.dim}(${opts.checks} checks)${c.reset}`;
+      line += ` ${c.dim}(${opts.checks} ${opts.checks === 1 ? "check" : "checks"})${c.reset}`;
     }
   }
 

@@ -2,7 +2,9 @@ import type { AuliteConfig } from "../config/types.js";
 import type { CheckResult, RiskResult } from "./types.js";
 import { scoreToLevel } from "./types.js";
 import { PII_PATTERN_COUNT } from "./checks/pii.js";
-import { checkLlmJudge, JUDGE_UNUSABLE_CHECK, JUDGE_UNAVAILABLE_CHECK } from "./checks/llm-judge.js";
+import {
+  checkLlmJudge, judgedText, DEFAULT_JUDGED_CHARACTERS, JUDGE_PARTIAL_CHECK, JUDGE_UNUSABLE_CHECK, JUDGE_UNAVAILABLE_CHECK,
+} from "./checks/llm-judge.js";
 import { checkLimitMs, poolFor, type Outcome } from "./worker-pool.js";
 import { loadRulePacks } from "../rules/loader.js";
 import type { CompiledRule } from "../rules/types.js";
@@ -20,7 +22,6 @@ export async function runPipeline(
   config: AuliteConfig,
 ): Promise<RiskResult> {
   const allChecks: CheckResult[] = [];
-  const fullText = responseText ? `${requestText}\n---\n${responseText}` : requestText;
 
   const { rules, prompt } = loadRulePacks(config.analysis.domains, config.analysis.rulesDir);
 
@@ -39,8 +40,10 @@ export async function runPipeline(
     if (anthropicConfig) {
       logger.debug("Triggering LLM Judge", { reason: level1MaxScore > 0 ? "level1_flag" : "sample" });
 
+      const limit = config.analysis.llmJudge.maxCharacters ?? DEFAULT_JUDGED_CHARACTERS;
+      const judged = judgedText(requestText, responseText || null, limit);
       const judgeResult = await checkLlmJudge(
-        fullText,
+        judged.text,
         anthropicConfig.apiKey,
         config.analysis.llmJudge.model,
         prompt,
@@ -55,6 +58,7 @@ export async function runPipeline(
       } else if (judgeResult) {
         allChecks.push(judgeResult);
       }
+      if (!judged.complete && judgeResult?.check !== JUDGE_UNAVAILABLE_CHECK) allChecks.push(partlyJudged(limit));
     }
   }
 
@@ -115,6 +119,22 @@ function unfinished({ patternsDone, stopped }: Outcome, rules: CompiledRule[], c
     details:
       `The pattern checks ${cause}: ${done} of ${patterns} patterns had read the text. ` +
       (enforcing ? "Scored for blocking, because the text was not checked completely." : "Flagged for review instead of being treated as clean."),
+  };
+}
+
+/**
+ * A remark, not a finding: the verdict stands for less than the whole text. It
+ * has no score, because the patterns have read everything, and a request the
+ * judge was not asked about at all has none either.
+ */
+function partlyJudged(limit: number): CheckResult {
+  return {
+    check: JUDGE_PARTIAL_CHECK,
+    riskScore: 0,
+    riskLevel: "none",
+    details:
+      `The LLM judge was not shown the whole text, which is longer than ${limit} characters. ` +
+      "It read the start and the end of what was left without files.",
   };
 }
 

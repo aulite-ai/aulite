@@ -2,7 +2,7 @@ import type { CheckResult } from "../types.js";
 import { scoreToLevel } from "../types.js";
 import { wellFormed } from "../text.js";
 import { describeError } from "../../utils/errors.js";
-import { ANTHROPIC_API_VERSION } from "../../proxy/provider.js";
+import { ANTHROPIC_API_VERSION, parseRequest } from "../../proxy/provider.js";
 import { logger } from "../../utils/logger.js";
 
 interface JudgeResponse {
@@ -27,14 +27,17 @@ export const JUDGE_UNUSABLE_CHECK = "llm-judge-unusable";
  */
 export const JUDGE_UNAVAILABLE_CHECK = "llm-judge-unavailable";
 
+/** Check name recorded when the judge answered and had not been shown the whole text. */
+export const JUDGE_PARTIAL_CHECK = "llm-judge-partial";
+
 /**
  * How long the judge may take. The pipeline waits for the judge before a
  * request is forwarded, so without a limit a hanging judge holds the request.
  */
 export const JUDGE_TIMEOUT_MS = 15_000;
 
-/** How much of the interaction the judge is shown, in UTF-16 code units. */
-const JUDGED_TEXT_LIMIT = 4000;
+/** How much of the interaction the judge is shown unless configured otherwise, in UTF-16 code units. */
+export const DEFAULT_JUDGED_CHARACTERS = 20_000;
 
 /**
  * Error statuses the judged text itself can cause: a malformed or oversized
@@ -44,13 +47,53 @@ const JUDGED_TEXT_LIMIT = 4000;
  */
 const CONTENT_DEPENDENT_STATUS: ReadonlySet<number> = new Set([400, 413, 422]);
 
+/** A run of base64 this long is a file, not words. The judge cannot read it, and it would take the place of the words. */
+const FILE_CONTENT = /(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/=_-]{256}[A-Za-z0-9+/=_-]*/g;
+
+/** The start and the end of a text that is too long. The end gets more room: it is what is new in a conversation. */
+function shorten(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  const start = Math.floor(limit / 4);
+  return `${text.slice(0, start)}\n[… ${text.length - limit} characters left out …]\n${text.slice(text.length - (limit - start))}`;
+}
+
+/** The messages of a request, and everything else in it. Null if it cannot be taken apart. */
+function takeApart(requestBody: string): { messages: string; rest: string } | null {
+  try {
+    const { messages, ...rest } = parseRequest(requestBody) ?? {};
+    return Array.isArray(messages) ? { messages: JSON.stringify(messages), rest: JSON.stringify(rest) } : null;
+  } catch {
+    return null; // nested too deeply to be written again
+  }
+}
+
 /**
- * The part of the interaction sent to the judge. Cutting a string can split a
- * surrogate pair, and half a pair is not valid Unicode: an API may reject the
- * whole request for it. Any lone surrogate is replaced, wherever it came from.
+ * What the judge is shown of an interaction, and whether that is all of it.
+ *
+ * Of a text over the limit it gets the parts that say most. The answer may take
+ * half of the room, or what the request leaves. Of the request, the messages
+ * come first, and of these the start (the instructions) and the end (what is
+ * asked now). Definitions of tools and parameters get what is left.
  */
-export function judgedText(text: string): string {
-  return wellFormed(text.slice(0, JUDGED_TEXT_LIMIT));
+export function judgedText(requestBody: string, answer: string | null, limit: number): { text: string; complete: boolean } {
+  const join = (request: string): string => (answer === null ? request : `${request}\n---\n${answer}`);
+  if (requestBody.length + (answer?.length ?? 0) <= limit) return { text: join(requestBody), complete: true };
+
+  let files = false;
+  const words = (text: string): string => text.replace(FILE_CONTENT, () => { files = true; return "[file content left out]"; });
+  const parts = takeApart(requestBody);
+  const [messages, rest] = parts ? [words(parts.messages), words(parts.rest)] : [words(requestBody), ""];
+  if (answer !== null) answer = words(answer);
+
+  const asked = messages.length + rest.length;
+  const forAnswer = Math.min(answer?.length ?? 0, Math.max(Math.floor(limit / 2), limit - asked));
+  const forMessages = Math.min(messages.length, limit - forAnswer);
+  const forRest = Math.min(rest.length, limit - forAnswer - forMessages);
+
+  const complete = !files && forMessages + forRest === asked && forAnswer === (answer?.length ?? 0);
+  if (answer !== null) answer = shorten(answer, forAnswer);
+  const request = forRest > 0 ? `${shorten(messages, forMessages)}\n${shorten(rest, forRest)}` : shorten(messages, forMessages);
+  return { text: join(request), complete };
 }
 
 /** One part of a reference: an act by name or number, or a provision of one. */
@@ -154,7 +197,7 @@ function readScore(raw: unknown): number | null {
 }
 
 /**
- * Ask the judge model for a verdict.
+ * Ask the judge model for a verdict on a text from {@link judgedText}.
  *
  * Returns a finding, or `null` for a clean verdict. When there is no verdict,
  * the result says why: {@link JUDGE_UNAVAILABLE_CHECK} if the judge gave no
@@ -187,7 +230,7 @@ export async function checkLlmJudge(
         messages: [
           {
             role: "user",
-            content: `Analyze this AI interaction for EU AI Act and anti-discrimination compliance risks:\n\n${judgedText(text)}`,
+            content: `Analyze this AI interaction for EU AI Act and anti-discrimination compliance risks:\n\n${wellFormed(text)}`,
           },
         ],
       }),

@@ -89,6 +89,13 @@ function checkLimit(name: string, value: unknown, max: number): void {
   }
 }
 
+/** A switch that cannot be read must not count as off: here that would let through what should be held back. */
+function readSwitch(name: string, value: unknown): boolean {
+  if (value === true || value === "true") return true;
+  if (value === false || value === "false") return false;
+  throw new Error(`${name} must be true or false; found "${String(value)}"`);
+}
+
 export function loadConfig(): AuliteConfig {
   let raw: Record<string, unknown> = {};
 
@@ -103,11 +110,10 @@ export function loadConfig(): AuliteConfig {
 
   const interpolated = interpolateEnvVars(raw) as Record<string, unknown>;
   const state = defaultStatePaths();
-  const defaults: AuliteConfig = {
-    ...DEFAULT_CONFIG,
-    anchor: { ...DEFAULT_CONFIG.anchor!, keyPath: state.keyPath },
-    logging: { ...DEFAULT_CONFIG.logging, database: state.database },
-  };
+  // A copy, because values from the environment are written into it below.
+  const defaults = structuredClone(DEFAULT_CONFIG);
+  defaults.anchor!.keyPath = state.keyPath;
+  defaults.logging.database = state.database;
   const config = deepMerge(defaults as unknown as Record<string, unknown>, interpolated) as unknown as AuliteConfig;
 
   if (process.env.AULITE_DATABASE) {
@@ -145,8 +151,24 @@ export function loadConfig(): AuliteConfig {
   }
   checkLimit("server.maxBodyMb", config.server.maxBodyMb, 200);
   checkLimit("analysis.checkTimeoutSeconds", config.analysis.checkTimeoutSeconds, 600);
+  checkLimit("analysis.llmJudge.maxCharacters", config.analysis.llmJudge.maxCharacters, 1_000_000);
+
+  config.analysis.withholdAnswers = readSwitch(
+    "analysis.withholdAnswers",
+    process.env.AULITE_WITHHOLD_ANSWERS || config.analysis.withholdAnswers,
+  );
+  if (config.analysis.withholdAnswers && config.analysis.mode !== "enforcing") {
+    logger.warn("analysis.withholdAnswers has no effect in advisory mode: every answer is delivered");
+  }
   if (process.env.AULITE_HOST) {
     config.server.host = process.env.AULITE_HOST;
+  }
+  // Both of these would otherwise fail open: listen everywhere, block nothing.
+  if (typeof config.server.host !== "string" || config.server.host.trim() === "") {
+    throw new Error('server.host must be an address, such as 127.0.0.1, or 0.0.0.0 for all; found nothing');
+  }
+  if (config.analysis.mode !== "advisory" && config.analysis.mode !== "enforcing") {
+    throw new Error(`analysis.mode must be advisory or enforcing; found "${String(config.analysis.mode)}"`);
   }
   if (process.env.AULITE_DOMAINS) {
     config.analysis.domains = process.env.AULITE_DOMAINS.split(",")

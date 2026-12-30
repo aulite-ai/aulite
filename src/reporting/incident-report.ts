@@ -53,11 +53,13 @@ export function generateIncidentReport(db: Database.Database, range: DateRange):
   keyValue(doc, "Report Period", `${range.from} — ${range.to}`);
   keyValue(doc, "Events to Assess", incidents.length);
 
-  const blocked = incidents.filter((i) => i.actionTaken === "block").length;
+  const withheld = incidents.filter((i) => i.answerWithheld).length;
+  const blocked = incidents.filter((i) => i.actionTaken === "block").length - withheld;
   const critical = incidents.filter((i) => i.riskScore >= 9).length;
   const high = incidents.filter((i) => i.riskScore >= 7 && i.riskScore < 9).length;
 
   keyValue(doc, "Blocked Requests", blocked);
+  if (withheld > 0) keyValue(doc, "Withheld Answers", withheld);
   keyValue(doc, "Scored Critical (9-10)", critical);
   keyValue(doc, "Scored High (7-8)", high);
 
@@ -87,7 +89,7 @@ export function generateIncidentReport(db: Database.Database, range: DateRange):
     keyValue(doc, "Entry ID", incident.id);
     keyValue(doc, "Timestamp", incident.timestamp);
     riskBadge(doc, incident.riskScore, `Risk Level: ${incident.riskLevel.toUpperCase()}`);
-    keyValue(doc, "Action Taken", incident.actionTaken.toUpperCase());
+    keyValue(doc, "Action Taken", incident.actionTaken.toUpperCase() + (incident.answerWithheld ? " (answer withheld)" : ""));
     keyValue(doc, "Provider", incident.provider);
     keyValue(doc, "Model", incident.model ?? "—");
 

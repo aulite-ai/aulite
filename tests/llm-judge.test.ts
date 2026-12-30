@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  checkLlmJudge, judgedText, JUDGE_UNUSABLE_CHECK, JUDGE_UNAVAILABLE_CHECK, JUDGE_TIMEOUT_MS,
+  checkLlmJudge, judgedText, JUDGE_PARTIAL_CHECK, JUDGE_UNUSABLE_CHECK, JUDGE_UNAVAILABLE_CHECK, JUDGE_TIMEOUT_MS,
 } from "../src/analysis/checks/llm-judge.js";
 import { runPipeline } from "../src/analysis/pipeline.js";
 import { loadRulePacks, clearRuleCache } from "../src/rules/loader.js";
@@ -134,25 +134,23 @@ describe("LLM judge output validation", () => {
     const emoji = "\u{1F600}"; // two UTF-16 code units
     const isWellFormed = (t: string) => !/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(t);
 
-    // The cut falls in the middle of the emoji.
-    const split = judgedText("a".repeat(3999) + emoji + "tail");
-    expect(split).toHaveLength(4000);
-    expect(isWellFormed(split)).toBe(true);
-    expect(split.endsWith("\ufffd")).toBe(true);
-
-    // The emoji fits: it is kept as it is.
-    expect(judgedText("a".repeat(3998) + emoji + "tail")).toBe("a".repeat(3998) + emoji);
-
-    // Lone surrogates that were already in the text.
-    expect(judgedText("x\ud83dy\ude00z")).toBe("x\ufffdy\ufffdz");
-    expect(judgedText(`ok ${emoji} ok`)).toBe(`ok ${emoji} ok`);
-
     const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
       new Response(JSON.stringify({ content: [{ type: "text", text: '{"score": 0}' }] })));
     vi.stubGlobal("fetch", fetchMock);
-    await checkLlmJudge("a".repeat(3999) + emoji, "key", "model", "system prompt", "http://judge.invalid");
-    const sent = JSON.parse(String(fetchMock.mock.calls[0][1]?.body)) as { messages: { content: string }[] };
-    expect(isWellFormed(sent.messages[0].content)).toBe(true);
+    const sent = async (text: string): Promise<string> => {
+      await checkLlmJudge(text, "key", "model", "system prompt", "http://judge.invalid");
+      return (JSON.parse(String(fetchMock.mock.lastCall![1]?.body)) as { messages: { content: string }[] }).messages[0].content;
+    };
+
+    // Both cuts fall in the middle of an emoji: after a quarter of the room, and three quarters before the end.
+    const { text, complete } = judgedText("a".repeat(24) + emoji + "x y ".repeat(50) + emoji + "b".repeat(74), null, 100);
+    expect(complete).toBe(false);
+    expect(isWellFormed(text)).toBe(false);
+    expect(await sent(text)).toMatch(/a{24}\ufffd\n\[.*\]\n\ufffdb{74}$/);
+
+    // Lone surrogates that were already in the text.
+    expect(await sent("x\ud83dy\ude00z")).toMatch(/x\ufffdy\ufffdz$/);
+    expect(await sent(`ok ${emoji} ok`)).toMatch(new RegExp(`ok ${emoji} ok$`));
   });
 
   it("gives the judge a time limit and reports a timeout as unavailable", async () => {
@@ -214,6 +212,71 @@ describe("LLM judge output validation", () => {
     expect(result?.articleRef).toBe(reference);
     // What was cut off stays with the judge's words, which can be erased.
     expect(result?.reasoning?.includes(named)).toBe(named !== reference);
+  });
+});
+
+describe("What the judge is shown", () => {
+  const filler = "Our company has forty offices in nine countries. ".repeat(1000); // 49,000 characters
+  const request = (messages: unknown[], more: object = {}) => JSON.stringify({ model: "m", messages, ...more });
+  const system = (content: string) => ({ role: "system", content });
+  const user = (content: unknown) => ({ role: "user", content });
+
+  it("is the whole text as it was sent, if it is not too long", () => {
+    const body = '{ "messages": [{"role":"user","content":"Gr\\u00fc\\u00dfe"}] }';
+    expect(judgedText(body, "Hello", body.length + 5)).toEqual({ text: `${body}\n---\nHello`, complete: true });
+    expect(judgedText(body, null, body.length)).toEqual({ text: body, complete: true });
+    // Without the escapes there is room for all of it.
+    expect(judgedText(body, "Hello", body.length)).toEqual({ text: '[{"role":"user","content":"Grüße"}]\n{}\n---\nHello', complete: true });
+    expect(judgedText(body, "Hello", 40).complete).toBe(false);
+  });
+
+  it("includes the instructions, the last message and the answer, however long everything else is", () => {
+    const body = request([system(`You screen applicants. ${filler}`), user("Is she too old?")], { tools: [{ description: filler }] });
+    const { text, complete } = judgedText(body, `She is. ${filler} Reject her.`, 20_000);
+    expect(complete).toBe(false);
+    for (const part of ["You screen applicants.", "Is she too old?", "She is.", "Reject her."]) expect(text).toContain(part);
+    expect(text.match(/characters left out/g)).toHaveLength(2);
+    expect(text.length).toBeGreaterThan(19_900);
+    expect(text.length).toBeLessThan(20_200);
+  });
+
+  it("gives an answer and a request the room the other does not need", () => {
+    const short = request([user("Is she too old?")]);
+    expect(judgedText(short, filler, 20_000).text.length).toBeGreaterThan(19_900);
+    expect(judgedText(request([user(filler)]), "No.", 20_000).text.length).toBeGreaterThan(19_900);
+  });
+
+  it("puts the messages before the definitions of tools", () => {
+    const body = request([system("You screen applicants."), user("Is she too old?")], { tools: [{ description: filler }] });
+    const { text, complete } = judgedText(body, null, 5_000);
+    expect(text).toMatch(/^\[\{"role":"system","content":"You screen applicants\."\},\{"role":"user","content":"Is she too old\?"\}\]\n/);
+    expect(text.length).toBeLessThan(5_100);
+    expect(complete).toBe(false);
+  });
+
+  it("leaves out files, which would take the place of the words", () => {
+    const image = { type: "image_url", image_url: { url: `data:image/png;base64,${"iVBORw0KGgo".repeat(50_000)}` } };
+    const { text, complete } = judgedText(request([user([{ type: "text", text: "Is she too old?" }, image])]), null, 20_000);
+    expect(text).toContain("Is she too old?");
+    expect(text).toContain("data:image/png;base64,[file content left out]");
+    expect(text.length).toBeLessThan(300);
+    expect(complete).toBe(false);
+  });
+
+  it("shows the start and the end of a body it cannot take apart", () => {
+    for (const body of [`start ${filler} end`, JSON.stringify([`start ${filler} end`]), `{"messages":"start ${filler} end"}`]) {
+      const { text, complete } = judgedText(body, null, 1_000);
+      expect(text).toMatch(/start [^]*characters left out[^]* end/);
+      expect(complete).toBe(false);
+    }
+    const nested = `{"messages":${"[".repeat(200_000)}${"]".repeat(200_000)}}`;
+    expect(judgedText(nested, null, 1_000).text).toHaveLength(1_000 + "\n[… 399013 characters left out …]\n".length);
+  });
+
+  it("takes a file of ten megabytes in its stride", () => {
+    const started = performance.now();
+    judgedText(request([user("iVBORw0KGgo".repeat(900_000))]), "a b ".repeat(200_000), 20_000);
+    expect(performance.now() - started).toBeLessThan(2_000);
   });
 });
 
@@ -309,6 +372,38 @@ describe("Pipeline with a misbehaving judge", () => {
     const result = await runPipeline(quietRequest, null, enforcingConfig(1));
     expect(result.action).toBe("warn");
     expect(result.checks[0]).toMatchObject({ check: JUDGE_UNUSABLE_CHECK, riskScore: 4 });
+  });
+
+  describe("with a text the judge is not shown completely", () => {
+    const longRequest = JSON.stringify({ messages: [{ role: "user", content: `Summarise this. ${"The weather was fine. ".repeat(2000)}` }] });
+    const run = (change: (judge: AuliteConfig["analysis"]["llmJudge"]) => void = () => {}, response: string | null = null) => {
+      clearRuleCache();
+      const config = enforcingConfig(1);
+      change(config.analysis.llmJudge);
+      return runPipeline(longRequest, response, config);
+    };
+    const remark = { check: JUDGE_PARTIAL_CHECK, riskScore: 0, riskLevel: "none", details: expect.stringContaining("longer than 20000 characters") };
+
+    it("says so in the record, and changes neither score nor action", async () => {
+      judgeReplies('{"score": 0}');
+      expect(await run()).toMatchObject({ action: "pass", overallScore: 0, checks: [remark] });
+      expect(await run((judge) => { judge.failClosed = true; })).toMatchObject({ action: "pass", overallScore: 0, checks: [remark] });
+
+      judgeReplies('{"score": 9}');
+      expect(await run()).toMatchObject({ action: "block", overallScore: 9, checks: [{ check: "llm-judge" }, remark] });
+    });
+
+    it("shows as much as is configured", async () => {
+      judgeReplies('{"score": 0}');
+      expect((await run((judge) => { judge.maxCharacters = 100_000; })).checks).toEqual([]);
+      const sent = JSON.parse(String(vi.mocked(fetch).mock.lastCall![1]?.body)) as { messages: { content: string }[] };
+      expect(sent.messages[0].content.endsWith(longRequest)).toBe(true);
+    });
+
+    it("says nothing about a judge that gave no answer at all", async () => {
+      judgeApiReturns('{"type":"error"}', 529);
+      expect((await run()).checks.map((c) => c.check)).toEqual([JUDGE_UNAVAILABLE_CHECK]);
+    });
   });
 
   describe("configured to fail closed", () => {

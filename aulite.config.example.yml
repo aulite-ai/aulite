@@ -6,6 +6,8 @@
 
 server:
   port: 3000
+  # Address to listen on. 0.0.0.0 stands for all, 127.0.0.1 for this machine only.
+  # Can also be set via: AULITE_HOST=0.0.0.0
   host: "0.0.0.0"
   # Larger requests are refused with 413.
   # Can also be set via: AULITE_MAX_BODY_MB=10
@@ -36,6 +38,11 @@ analysis:
   # "advisory" = log and warn, never block requests
   # "enforcing" = block requests that exceed the block threshold
   mode: advisory
+
+  # In enforcing mode, also hold back answers that score at the block threshold.
+  # Streamed answers then arrive in one piece, after they have been checked.
+  # Can also be set via: AULITE_WITHHOLD_ANSWERS=false
+  withholdAnswers: false
 
   # Compliance domains to activate. Each domain loads specific rules
   # for its EU AI Act Annex III category.
@@ -71,6 +78,11 @@ analysis:
     # Fraction of clean requests to sample (0.0 - 1.0)
     # Flagged requests are always judged regardless of sample rate
     sampleRate: 0.1
+    # How much of a text the judge is shown. Of a longer one it gets the start
+    # and the end, and the audit entry says so. More costs more.
+    maxCharacters: 20000
+    # true: no verdict from a judge that was asked is scored for blocking
+    failClosed: false
 
   # Risk score thresholds (0-10 scale)
   thresholds:

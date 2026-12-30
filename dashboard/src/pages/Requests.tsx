@@ -72,7 +72,7 @@ export function Requests() {
                     <td className="px-4 py-3 text-xs">{riskLabel(inc.riskLevel)}</td>
                     <td className="px-4 py-3">
                       <span className={`text-xs font-medium ${inc.actionTaken === "block" ? "text-red-600" : "text-amber-600"}`}>
-                        {inc.actionTaken.toUpperCase()}
+                        {inc.answerWithheld ? "ANSWER WITHHELD" : inc.actionTaken.toUpperCase()}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-xs text-gray-500">{inc.model ?? "—"}</td>
@@ -103,7 +103,7 @@ export function Requests() {
                   </dd>
                   <dt className="text-gray-400">Action</dt>
                   <dd className={selected.actionTaken === "block" ? "text-red-600 font-medium" : "text-amber-600 font-medium"}>
-                    {selected.actionTaken.toUpperCase()}
+                    {selected.answerWithheld ? "ANSWER WITHHELD" : selected.actionTaken.toUpperCase()}
                   </dd>
                   <dt className="text-gray-400">Provider</dt>
                   <dd>{selected.provider}</dd>

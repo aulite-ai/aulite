@@ -22,8 +22,8 @@ Codenames are instruments of record and proof — the things people have used to
 | 0.6 | **Brief** | A written statement of the facts and arguments of a case |
 | 0.7 | **Charter** | A written grant of rights by an authority |
 | 0.8 | **Docket** | The official list of proceedings before a court |
-| next | **Exhibit** | A document or object produced as evidence |
-| | **Folio** | A numbered leaf of a ledger or manuscript |
+| 0.9 | **Exhibit** | A document or object produced as evidence |
+| next | **Folio** | A numbered leaf of a ledger or manuscript |
 | | **Gazette** | An official journal that publishes legal notices |
 | | **Hallmark** | The official stamp certifying the purity of gold or silver |
 | | **Indenture** | A deed cut along a wavy line, so that matching halves prove it is genuine |

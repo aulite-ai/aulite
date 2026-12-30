@@ -2,6 +2,7 @@ import type Database from "better-sqlite3";
 import { createDoc, header, sectionTitle, paragraph, keyValue, table, footer } from "./pdf.js";
 import { getContentPackUsage, getOverviewStats, getTopCategories, getTopArticleViolations, getTimeSeries, getProviderStats, type DateRange } from "./stats.js";
 import { DETECTION_NOTE, REFERENCE_NOTE, REGULATION } from "./legal.js";
+import { remarks } from "./remarks.js";
 
 /**
  * Post-market monitoring data (EU AI Act Art. 72): what the proxy recorded, for
@@ -46,6 +47,7 @@ export function generateMonitoringReport(db: Database.Database, range: DateRange
   keyValue(doc, "Total Interactions Monitored", overview.totalRequests);
   keyValue(doc, "Requests Flagged", overview.flaggedRequests);
   keyValue(doc, "Requests Blocked (Enforcing Mode)", overview.blockedRequests);
+  if (overview.withheldAnswers > 0) keyValue(doc, "Answers Withheld (Enforcing Mode)", overview.withheldAnswers);
   keyValue(doc, "Average Risk Score", `${overview.avgRiskScore} / 10`);
   keyValue(doc, "Peak Risk Score", `${overview.maxRiskScore} / 10`);
 
@@ -93,6 +95,7 @@ export function generateMonitoringReport(db: Database.Database, range: DateRange
   } else {
     paragraph(doc, "No detections during this period.");
   }
+  remarks(doc, db, range);
 
   sectionTitle(doc, "4. Detections by Related Provision");
   paragraph(doc,

@@ -115,6 +115,7 @@ export function generateFriaReport(db: Database.Database, range: DateRange, syst
   keyValue(doc, "Requests Scored Critical (9-10)", overview.riskDistribution["critical"] ?? 0);
   keyValue(doc, "Requests Scored High (7-8)", overview.riskDistribution["high"] ?? 0);
   keyValue(doc, "Requests Blocked", overview.blockedRequests);
+  if (overview.withheldAnswers > 0) keyValue(doc, "Answers Withheld", overview.withheldAnswers);
 
   if (topArticles.length > 0) {
     doc.moveDown(0.5);
@@ -167,6 +168,7 @@ export function generateFriaReport(db: Database.Database, range: DateRange, syst
   paragraph(doc, "Technical measures available in Aulite:");
   paragraph(doc, "  • Advisory mode: requests above the threshold are logged and flagged for review");
   paragraph(doc, "  • Enforcing mode: requests at the block threshold are stopped before they reach the AI provider");
+  paragraph(doc, "  • Enforcing mode with answers withheld, if configured: an answer at the block threshold is not delivered either");
   paragraph(doc, "  • Records that support the deployer's own monitoring of the system (Art. 26(5))");
 
   doc.moveDown(0.3);

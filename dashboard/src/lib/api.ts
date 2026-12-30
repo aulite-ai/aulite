@@ -2,6 +2,7 @@ export interface OverviewStats {
   totalRequests: number;
   flaggedRequests: number;
   blockedRequests: number;
+  withheldAnswers: number;
   passedRequests: number;
   errorRequests: number;
   avgRiskScore: number;
@@ -37,6 +38,7 @@ export interface IncidentRecord {
   riskScore: number;
   riskLevel: string;
   actionTaken: string;
+  answerWithheld: boolean;
   provider: string;
   model: string | null;
   domains: string;
@@ -62,6 +64,7 @@ export interface HealthInfo {
   auditEntries: number;
   logContent: "full" | "redacted" | "none";
   contentRetentionDays: number | null;
+  withholdAnswers: boolean;
   auth: boolean;
   rateLimit: number | null;
 }

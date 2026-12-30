@@ -92,7 +92,7 @@ Open `http://localhost:3000` for the dashboard.
 **Two Modes**
 
 - **Advisory** (default) — nothing is blocked; risks are recorded and flagged
-- **Enforcing** — a request that scores at or above your threshold is refused with HTTP 403 before it reaches the AI provider. Answers of the model are checked and recorded, but always delivered
+- **Enforcing** — a request that scores at or above your threshold is refused with HTTP 403 before it reaches the AI provider. Answers of the model are checked and recorded. They are delivered, unless you choose to [withhold](docs/configuration.md#withholding-answers) those at the threshold too
 
 **Compliance Domains**
 

@@ -145,7 +145,7 @@ export function Compliance() {
                     </td>
                     <td className="py-2">
                       <span className={`text-xs font-medium ${inc.actionTaken === "block" ? "text-red-600" : "text-amber-600"}`}>
-                        {inc.actionTaken.toUpperCase()}
+                        {inc.answerWithheld ? "ANSWER WITHHELD" : inc.actionTaken.toUpperCase()}
                       </span>
                     </td>
                     <td className="py-2 text-xs text-gray-600">{category}</td>

@@ -53,6 +53,7 @@ export function Overview() {
         <StatsCard
           label="Blocked"
           value={(overview.blockedRequests ?? 0).toLocaleString()}
+          sub={overview.withheldAnswers ? `and ${overview.withheldAnswers.toLocaleString()} answers withheld` : undefined}
           icon={<ShieldOff size={18} />}
           color="text-red-600"
         />

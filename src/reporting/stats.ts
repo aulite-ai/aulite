@@ -15,7 +15,10 @@ export interface DateRange {
 export interface OverviewStats {
   totalRequests: number;
   flaggedRequests: number;
+  /** Refused before they reached the AI provider. */
   blockedRequests: number;
+  /** Requests that were answered, and whose answer was not delivered. */
+  withheldAnswers: number;
   passedRequests: number;
   errorRequests: number;
   avgRiskScore: number;
@@ -51,18 +54,24 @@ export interface IncidentRecord {
   riskScore: number;
   riskLevel: string;
   actionTaken: string;
+  /** With the action "block": it was the answer that was held back, not the request. */
+  answerWithheld: boolean;
   provider: string;
   model: string | null;
   domains: string;
   checksJson: string;
 }
 
+/** Whether an entry records an answer that was withheld. Versions before 0.9 withheld none. */
+const WITHHELD = `COALESCE(metadata LIKE '%"answerWithheld":true%', 0)`;
+
 export function getOverviewStats(db: Database.Database, range: DateRange): OverviewStats {
   const row = db.prepare(`
     SELECT
       COUNT(*) as total,
       SUM(CASE WHEN risk_score > 0 THEN 1 ELSE 0 END) as flagged,
-      SUM(CASE WHEN action_taken = 'block' THEN 1 ELSE 0 END) as blocked,
+      SUM(CASE WHEN action_taken = 'block' AND NOT ${WITHHELD} THEN 1 ELSE 0 END) as blocked,
+      SUM(CASE WHEN action_taken = 'block' AND ${WITHHELD} THEN 1 ELSE 0 END) as withheld,
       SUM(CASE WHEN action_taken = 'pass' THEN 1 ELSE 0 END) as passed,
       SUM(CASE WHEN action_taken = 'error' THEN 1 ELSE 0 END) as errors,
       COALESCE(AVG(risk_score), 0) as avg_score,
@@ -87,6 +96,7 @@ export function getOverviewStats(db: Database.Database, range: DateRange): Overv
     totalRequests: row.total,
     flaggedRequests: row.flagged,
     blockedRequests: row.blocked,
+    withheldAnswers: row.withheld,
     passedRequests: row.passed,
     errorRequests: row.errors,
     avgRiskScore: Math.round(row.avg_score * 100) / 100,
@@ -96,9 +106,10 @@ export function getOverviewStats(db: Database.Database, range: DateRange): Overv
 }
 
 /**
- * The checks of the entries of a period, one row each. They are read from the
+ * The findings of the entries of a period, one row each. They are read from the
  * entries, where the hash covers them. Versions before 0.7 also wrote them to a
- * table of their own, `check_details`, which nothing protects.
+ * table of their own, `check_details`, which nothing protects. A check without a
+ * score found nothing: it is a remark, see `getRemarks`.
  */
 const CHECKS = `
   SELECT
@@ -114,7 +125,19 @@ const CHECKS = `
     FROM audit_entries, json_each(CASE WHEN json_valid(checks_json) THEN checks_json ELSE '[]' END) as item
     WHERE timestamp >= @from AND timestamp <= @to AND checks_json <> '[]'
   )
+  WHERE score > 0
 `;
+
+/** What the checks of a period could not do: remarks that found nothing and have no score. */
+export function getRemarks(db: Database.Database, range: DateRange): Array<{ check: string; entries: number }> {
+  return db.prepare(`
+    SELECT json_extract(item.value, '$.check') as "check", COUNT(DISTINCT sequence) as entries
+    FROM audit_entries, json_each(CASE WHEN json_valid(checks_json) THEN checks_json ELSE '[]' END) as item
+    WHERE timestamp >= @from AND timestamp <= @to AND checks_json <> '[]' AND json_extract(item.value, '$.riskScore') = 0
+    GROUP BY "check"
+    ORDER BY entries DESC, "check"
+  `).all({ from: range.from, to: range.to }) as Array<{ check: string; entries: number }>;
+}
 
 export function getTopCategories(db: Database.Database, range: DateRange, limit = 20): CategoryStat[] {
   return db.prepare(`
@@ -178,22 +201,23 @@ export function getTopArticleViolations(db: Database.Database, range: DateRange,
 export function getIncidents(db: Database.Database, range: DateRange): IncidentRecord[] {
   const rows = db.prepare(`
     SELECT id, timestamp, risk_score as riskScore, risk_level as riskLevel,
-           action_taken as actionTaken, provider, model, domains, checks_json as checksJson,
+           action_taken as actionTaken, ${WITHHELD} as answerWithheld, provider, model, domains, checks_json as checksJson,
            check_texts as checkTexts
     FROM audit_entries
     WHERE timestamp >= @from AND timestamp <= @to
       AND (action_taken = 'block' OR risk_score >= 7 OR metadata LIKE '%"scoredForBlocking":true%')
     ORDER BY timestamp DESC
-  `).all({ from: range.from, to: range.to }) as Array<IncidentRecord & { checkTexts: string | null }>;
+  `).all({ from: range.from, to: range.to }) as Array<Omit<IncidentRecord, "answerWithheld"> & { answerWithheld: number; checkTexts: string | null }>;
 
   // The quoted text is stored apart from the checks. Entries without any, among
   // them all entries written before 0.7, are returned as stored.
-  return rows.map(({ checkTexts, ...row }) => checkTexts === null ? row : {
+  return rows.map(({ checkTexts, ...row }) => ({
     ...row,
-    checksJson: JSON.stringify(
+    answerWithheld: row.answerWithheld === 1,
+    checksJson: checkTexts === null ? row.checksJson : JSON.stringify(
       withCheckTexts(row.checksJson, checkTexts).map((c) => ({ ...c, details: describeCheck(c) })),
     ),
-  });
+  }));
 }
 
 export interface ContentUsage {
