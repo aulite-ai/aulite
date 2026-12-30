@@ -108,6 +108,16 @@ describe("An answer that scores at the block threshold", () => {
     expect(res.status).toBe(403);
   });
 
+  it("is not made of a picture, which the judge cannot read", async () => {
+    const url = `data:image/png;base64,${"iVBORw0KGgo".repeat(5_000)}`;
+    vi.stubGlobal("fetch", vi.fn(async (to: string) => to.startsWith("http://claude.invalid")
+      ? new Response(JSON.stringify({ content: [{ type: "text", text: '{"score": 0}' }] }))
+      : new Response(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "Here it is.", images: [{ type: "image_url", image_url: { url } }] } }] })}\n\n`)));
+    const res = await send(server({ llmJudge: { enabled: true, model: "judge", sampleRate: 1, failClosed: true } }), { stream: true });
+    expect(res.status).toBe(200);
+    expect(rows()[0]).toMatchObject({ action_taken: "pass", risk_score: 0, checks_json: expect.stringContaining("not the files that came with it") });
+  });
+
   it("does not take the place of an error of the provider", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: { message: `Cannot read: ${BAD}` } }), { status: 400 })));
     const res = await send(server());

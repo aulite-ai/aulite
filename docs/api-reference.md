@@ -127,7 +127,7 @@ Days and times are in UTC.
 
 A value in any other form is ignored and the default is used.
 
-**Response:** JSON with `overview`, `topCategories`, `topArticles`, `timeSeries`, `providers`, `incidents`. In `overview`, `blockedRequests` counts requests that were refused and `withheldAnswers` those whose answer was held back. An answer that a version before 0.8 recorded as `block` and delivered all the same is in neither.
+**Response:** JSON with `overview`, `topCategories`, `topArticles`, `timeSeries`, `providers`, `incidents`. In `overview`, `blockedRequests` counts requests that were refused and `withheldAnswers` those whose answer was held back. An answer that a version before 0.8 recorded as `block` and delivered all the same is in neither, unless the log keeps no text and the request named no model: then nothing tells it from a refused request.
 
 ## Reports
 
