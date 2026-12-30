@@ -75,7 +75,7 @@ Returns system status.
 ```json
 {
   "status": "ok",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "mode": "advisory",
   "domains": ["hr", "finance"],
   "rulesLoaded": 65,

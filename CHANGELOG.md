@@ -4,6 +4,10 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 
 ## Unreleased
 
+## 0.9.0 "Exhibit" — 2026-12-30
+
+We recommend this update if you set `server.host` to keep Aulite off the network, or if your models stream their thinking: see "Fixed". The bundled rules are the same as before, `aulite-community` `2026.12.5`.
+
 ### Added
 - **Answers can be withheld.** With `analysis.withholdAnswers: true` (or `AULITE_WITHHOLD_ANSWERS=true`) in enforcing mode, an answer that scores at the `block` threshold is not delivered: the client gets HTTP 403 with the type `answer_withheld`. Streamed answers then arrive in one piece, because nothing may leave before all of it is checked. It is off by default. [What to know before you turn it on](docs/configuration.md#withholding-answers)
 - `analysis.llmJudge.maxCharacters`: how much of a text the LLM judge is shown, 20,000 characters by default.
