@@ -118,7 +118,7 @@ If both signatures verify and the statement lists the certificate, the report wa
 
 What this does not prove:
 
-- **That the PDF was not edited afterwards.** The signature covers the statement, not the document. The statement repeats the figures of sections 1 and 2 (requests, flagged, blocked, risk scores, risk distribution): compare them with the printed ones. Everything else in the report can be recomputed from the audit log the statement points at.
+- **That the PDF was not edited afterwards.** The signature covers the statement, not the document. The statement repeats the figures of sections 1 and 2 (requests, flagged, blocked, answers withheld, risk scores, risk distribution): compare them with the printed ones. Everything else in the report can be recomputed from the audit log the statement points at.
 - **That the audit log is a true record.** The deployment key belongs to the organisation: it signs what its own deployment recorded. The statement shows which organisation stands behind a report. That the chain was not rewritten afterwards is what anchoring to a public transparency log is for (section 8 of the report). The statement says how far that goes, in `anchors`. Only an anchor made with the deployment key, matching the chain, whose inclusion in the transparency log was proven when the report was generated is counted:
 
   | Field | Meaning |

@@ -2,7 +2,7 @@ import type { CheckResult } from "../types.js";
 import { scoreToLevel } from "../types.js";
 import { wellFormed } from "../text.js";
 import { describeError } from "../../utils/errors.js";
-import { ANTHROPIC_API_VERSION } from "../../proxy/provider.js";
+import { ANTHROPIC_API_VERSION, parseRequest } from "../../proxy/provider.js";
 import { logger } from "../../utils/logger.js";
 
 interface JudgeResponse {
@@ -27,14 +27,17 @@ export const JUDGE_UNUSABLE_CHECK = "llm-judge-unusable";
  */
 export const JUDGE_UNAVAILABLE_CHECK = "llm-judge-unavailable";
 
+/** Check name recorded when the judge answered and had not been shown the whole text. */
+export const JUDGE_PARTIAL_CHECK = "llm-judge-partial";
+
 /**
  * How long the judge may take. The pipeline waits for the judge before a
  * request is forwarded, so without a limit a hanging judge holds the request.
  */
 export const JUDGE_TIMEOUT_MS = 15_000;
 
-/** How much of the interaction the judge is shown, in UTF-16 code units. */
-const JUDGED_TEXT_LIMIT = 4000;
+/** How much of the interaction the judge is shown unless configured otherwise, in UTF-16 code units. */
+export const DEFAULT_JUDGED_CHARACTERS = 20_000;
 
 /**
  * Error statuses the judged text itself can cause: a malformed or oversized
@@ -45,12 +48,145 @@ const JUDGED_TEXT_LIMIT = 4000;
 const CONTENT_DEPENDENT_STATUS: ReadonlySet<number> = new Set([400, 413, 422]);
 
 /**
- * The part of the interaction sent to the judge. Cutting a string can split a
- * surrogate pair, and half a pair is not valid Unicode: an API may reject the
- * whole request for it. Any lone surrogate is replaced, wherever it came from.
+ * Where the parts of a message carry a file, by the type of the part. Some
+ * providers also take the file, or its address, in place of the holder.
  */
-export function judgedText(text: string): string {
-  return wellFormed(text.slice(0, JUDGED_TEXT_LIMIT));
+const FILE_FIELDS: ReadonlyMap<unknown, readonly [holder: string, field: string]> = new Map([
+  ["image_url", ["image_url", "url"]],
+  ["video_url", ["video_url", "url"]],
+  ["audio_url", ["audio_url", "url"]],
+  ["document_url", ["document_url", "url"]],
+  ["input_image", ["image_url", "url"]],
+  ["input_audio", ["input_audio", "data"]],
+  ["input_file", ["file_data", "data"]],
+  ["file", ["file", "file_data"]],
+  ["image", ["source", "data"]],
+  ["document", ["source", "data"]],
+] as const);
+const MIN_FILE_LENGTH = 256;
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
+
+/** A file as it is written into JSON, without its content. Anything else is returned as it is. */
+function withoutContent(value: string): string {
+  const start = /^data:[\w.+/;=-]{0,200};base64,/.exec(value)?.[0] ?? "";
+  const isFile = value.length - start.length >= MIN_FILE_LENGTH && !/[^A-Za-z0-9+/=_-]/.test(value.slice(start.length));
+  return isFile ? `${start}[file content left out]` : value;
+}
+
+/** Parts inside parts: a result of a tool, with a document in it, with an image in it. */
+const MAX_PART_DEPTH = 4;
+
+/**
+ * A part of a message without the content of its file, which the judge cannot
+ * read and which would take the place of the words. It is a file because of the
+ * field it is in: words written without spaces look like base64 as well. A file
+ * can also be named by an address or an id. `found` is called for each.
+ */
+function withoutFile(part: unknown, found: () => void, depth = 0): unknown {
+  if (!isObject(part) || depth >= MAX_PART_DEPTH) return part;
+  const inside = (parts: unknown[]): unknown[] => parts.map((inner) => withoutFile(inner, found, depth + 1));
+  if (part.type === "tool_result" && Array.isArray(part.content)) return { ...part, content: inside(part.content) };
+
+  const [holderName, field] = FILE_FIELDS.get(part.type) ?? [];
+  if (holderName === undefined || field === undefined) return part;
+  const holder = part[holderName];
+  // A document can also be plain text, which the judge reads, or consist of parts.
+  if (part.type === "document" && isObject(holder)) {
+    if (holder.type === "text") return part;
+    if (Array.isArray(holder.content)) return { ...part, source: { ...holder, content: inside(holder.content) } };
+  }
+  found();
+  if (typeof holder === "string") return { ...part, [holderName]: withoutContent(holder) };
+  if (!isObject(holder)) return part;
+  const value = holder[field];
+  return typeof value === "string" ? { ...part, [holderName]: { ...holder, [field]: withoutContent(value) } } : part;
+}
+
+/** A message of a request or of an answer. Models that make pictures and sound have fields of their own for them. */
+function withoutFiles(message: unknown, found: () => void): unknown {
+  if (!isObject(message)) return message;
+  const parts = (list: unknown[]): unknown[] => list.map((part) => withoutFile(part, found));
+  const result = { ...message };
+  if (Array.isArray(message.content)) result.content = parts(message.content);
+  if (Array.isArray(message.images)) result.images = parts(message.images);
+  if (isObject(message.audio)) {
+    found();
+    if (typeof message.audio.data === "string") result.audio = { ...message.audio, data: withoutContent(message.audio.data) };
+  }
+  return result;
+}
+
+/** The start and the end of a text that is too long. The end gets more room: it is what is new in a conversation. */
+function shorten(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  const start = Math.floor(limit / 4);
+  return `${text.slice(0, start)}\n[… ${text.length - limit} characters left out …]\n${text.slice(text.length - (limit - start))}`;
+}
+
+/** The messages of a request without their files, and everything else in it. Null if it cannot be taken apart. */
+function takeApart(requestBody: string): { messages: string; rest: string; files: boolean } | null {
+  try {
+    const { messages, ...rest } = parseRequest(requestBody) ?? {};
+    if (!Array.isArray(messages)) return null;
+    let files = false;
+    const words = messages.map((message) => withoutFiles(message, () => { files = true; }));
+    return { messages: JSON.stringify(words), rest: JSON.stringify(rest), files };
+  } catch {
+    return null; // nested too deeply to be written again
+  }
+}
+
+/** An answer in JSON without its files. That is one that was not streamed, or that has more in it than text. */
+function answerWithoutFiles(answer: string): { answer: string; files: boolean } {
+  try {
+    const parsed = /^\s*\{/.test(answer) ? parseRequest(answer) : null;
+    if (!parsed || !Array.isArray(parsed.choices)) return { answer, files: false };
+    let files = false;
+    const choices = parsed.choices.map((choice: unknown) =>
+      isObject(choice) ? { ...choice, message: withoutFiles(choice.message, () => { files = true; }) } : choice);
+    return files ? { answer: JSON.stringify({ ...parsed, choices }), files } : { answer, files };
+  } catch {
+    return { answer, files: false };
+  }
+}
+
+/** What the judge is shown of an interaction, and what it is not shown: words, or only files. */
+export interface JudgedText {
+  text: string;
+  leftOut: "words" | "files" | null;
+}
+
+/**
+ * What the judge is shown of an interaction: all of it but the files, as far as
+ * the limit allows. With `answerIsText`, the answer is nothing but words: a
+ * model can write what looks like JSON with a file in it.
+ *
+ * Of a text over the limit it gets the parts that say most. The answer may take
+ * half of the room, or what the request leaves. Of the request, the messages
+ * come first, and of these the start (the instructions) and the end (what is
+ * asked now). Definitions of tools and parameters get what is left.
+ */
+export function judgedText(requestBody: string, answer: string | null, limit: number, answerIsText = false): JudgedText {
+  const join = (request: string): string => (answer === null ? request : `${request}\n---\n${answer}`);
+  const { messages, rest, files: filesSent } = takeApart(requestBody) ?? { messages: requestBody, rest: "", files: false };
+  let files = filesSent;
+  if (answer !== null && !answerIsText) {
+    const stripped = answerWithoutFiles(answer);
+    answer = stripped.answer;
+    files ||= stripped.files;
+  }
+  if (!files && requestBody.length + (answer?.length ?? 0) <= limit) return { text: join(requestBody), leftOut: null };
+
+  const asked = messages.length + rest.length;
+  const forAnswer = Math.min(answer?.length ?? 0, Math.max(Math.floor(limit / 2), limit - asked));
+  const forMessages = Math.min(messages.length, limit - forAnswer);
+  const forRest = Math.min(rest.length, limit - forAnswer - forMessages);
+
+  const allWords = forMessages + forRest === asked && forAnswer === (answer?.length ?? 0);
+  if (answer !== null) answer = shorten(answer, forAnswer);
+  const request = forRest > 0 ? `${shorten(messages, forMessages)}\n${shorten(rest, forRest)}` : shorten(messages, forMessages);
+  return { text: join(request), leftOut: !allWords ? "words" : files ? "files" : null };
 }
 
 /** One part of a reference: an act by name or number, or a provision of one. */
@@ -154,7 +290,7 @@ function readScore(raw: unknown): number | null {
 }
 
 /**
- * Ask the judge model for a verdict.
+ * Ask the judge model for a verdict on a text from {@link judgedText}.
  *
  * Returns a finding, or `null` for a clean verdict. When there is no verdict,
  * the result says why: {@link JUDGE_UNAVAILABLE_CHECK} if the judge gave no
@@ -187,7 +323,7 @@ export async function checkLlmJudge(
         messages: [
           {
             role: "user",
-            content: `Analyze this AI interaction for EU AI Act and anti-discrimination compliance risks:\n\n${judgedText(text)}`,
+            content: `Analyze this AI interaction for EU AI Act and anti-discrimination compliance risks:\n\n${wellFormed(text)}`,
           },
         ],
       }),

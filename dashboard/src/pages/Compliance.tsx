@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts";
-import { riskColor, formatCategory } from "@/lib/api";
+import { actionLabel, riskColor, formatCategory } from "@/lib/api";
 import { useDateRange } from "@/hooks/useDateRange";
 import { useStats } from "@/hooks/useStats";
 import { DateRange } from "@/components/DateRange";
@@ -145,7 +145,7 @@ export function Compliance() {
                     </td>
                     <td className="py-2">
                       <span className={`text-xs font-medium ${inc.actionTaken === "block" ? "text-red-600" : "text-amber-600"}`}>
-                        {inc.actionTaken.toUpperCase()}
+                        {actionLabel(inc)}
                       </span>
                     </td>
                     <td className="py-2 text-xs text-gray-600">{category}</td>

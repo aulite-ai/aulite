@@ -33,6 +33,7 @@ export function SettingsPage() {
         <Row label="Version" value={health.version} />
         <Row label="Status" value={health.status === "ok" ? "Healthy" : health.status} ok={health.status === "ok"} />
         <Row label="Analysis Mode" value={health.mode.toUpperCase()} />
+        <Row label="Answers at the Block Threshold" value={health.withholdAnswers ? "Withheld" : "Delivered and recorded"} />
         <Row label="Authentication" value={health.auth ? "Enabled" : "Disabled"} ok={health.auth} />
         <Row label="Rate Limit" value={health.rateLimit ? `${health.rateLimit} req/min` : "Disabled"} />
       </Section>

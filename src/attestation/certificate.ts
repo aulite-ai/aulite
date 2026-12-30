@@ -375,6 +375,8 @@ export interface ReportFigures {
   totalRequests: number;
   flaggedRequests: number;
   blockedRequests: number;
+  /** Not in statements made before 0.9, which withheld no answers. */
+  withheldAnswers?: number;
   passedRequests: number;
   errorRequests: number;
   avgRiskScore: number;

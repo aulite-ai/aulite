@@ -41,10 +41,19 @@ export interface AuliteConfig {
       /**
        * What a triggered judge that gives no verdict means. Off (default): an
        * unreadable verdict is a warning and an unreachable judge changes nothing.
-       * On: either one is scored at the block threshold.
+       * On: either one is scored at the block threshold, and so is a verdict on
+       * part of the words.
        */
       failClosed?: boolean;
+      /** How much of the text the judge is shown. Of a longer one it gets the start and the end. Default: 20000. */
+      maxCharacters?: number;
     };
+    /**
+     * In enforcing mode, also hold back an answer that scores at the block
+     * threshold. Every answer then waits until it is complete and checked.
+     * Default: off, answers are always delivered.
+     */
+    withholdAnswers?: boolean;
     thresholds: {
       warn: number;
       block: number;
@@ -96,7 +105,9 @@ export const DEFAULT_CONFIG: AuliteConfig = {
       model: "claude-sonnet-4-6",
       sampleRate: 0.1,
       failClosed: false,
+      maxCharacters: 20_000,
     },
+    withholdAnswers: false,
     thresholds: {
       warn: 4,
       block: 7,

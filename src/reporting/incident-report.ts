@@ -1,6 +1,6 @@
 import type Database from "better-sqlite3";
 import { createDoc, header, sectionTitle, paragraph, keyValue, riskBadge, table, footer } from "./pdf.js";
-import { getIncidents, type DateRange } from "./stats.js";
+import { getIncidents, lastDay, type DateRange } from "./stats.js";
 import {
   DETECTION_NOTE, HIGH_RISK_APPLICATION, INCIDENT_DEADLINES, INCIDENT_TEMPLATE_NOTE, INCIDENT_WHO, REFERENCE_NOTE,
   REGULATION, SERIOUS_INCIDENT,
@@ -15,8 +15,8 @@ interface CheckDetail {
 
 /**
  * Generate the list of events a person has to assess as possible serious
- * incidents (EU AI Act Art. 3(49), Art. 26(5), Art. 73): blocked requests and
- * requests scored 7 or higher. Whether one of them is a serious incident is
+ * incidents (EU AI Act Art. 3(49), Art. 26(5), Art. 73): blocked requests,
+ * withheld answers and requests scored 7 or higher. Whether one of them is a serious incident is
  * not something the proxy can tell.
  */
 export function generateIncidentReport(db: Database.Database, range: DateRange): PDFKit.PDFDocument {
@@ -26,12 +26,12 @@ export function generateIncidentReport(db: Database.Database, range: DateRange):
   header(
     doc,
     "AI Incident Report",
-    `Events to assess under Arts. 26(5) and 73 of the EU AI Act | Period: ${range.from} to ${range.to}`,
+    `Events to assess under Arts. 26(5) and 73 of the EU AI Act | Period: ${range.from} to ${lastDay(range)}`,
   );
 
   paragraph(doc,
-    "This report lists the requests that Aulite blocked or scored 7 or higher. They are events for a person to " +
-    `assess. The EU AI Act (${REGULATION}) requires serious incidents to be reported, and a blocked request ` +
+    "This report lists the requests that Aulite blocked or scored 7 or higher, and those whose answer it withheld. " +
+    `They are events for a person to assess. The EU AI Act (${REGULATION}) requires serious incidents to be reported, and a blocked request ` +
     "or a high score does not make an event a serious incident.",
   );
   paragraph(doc, DETECTION_NOTE);
@@ -50,14 +50,16 @@ export function generateIncidentReport(db: Database.Database, range: DateRange):
 
   sectionTitle(doc, "Summary of Events");
 
-  keyValue(doc, "Report Period", `${range.from} — ${range.to}`);
+  keyValue(doc, "Report Period", `${range.from} — ${lastDay(range)}`);
   keyValue(doc, "Events to Assess", incidents.length);
 
-  const blocked = incidents.filter((i) => i.actionTaken === "block").length;
+  const withheld = incidents.filter((i) => i.answerWithheld).length;
+  const blocked = incidents.filter((i) => i.requestRefused).length;
   const critical = incidents.filter((i) => i.riskScore >= 9).length;
   const high = incidents.filter((i) => i.riskScore >= 7 && i.riskScore < 9).length;
 
   keyValue(doc, "Blocked Requests", blocked);
+  if (withheld > 0) keyValue(doc, "Withheld Answers", withheld);
   keyValue(doc, "Scored Critical (9-10)", critical);
   keyValue(doc, "Scored High (7-8)", high);
 
@@ -87,7 +89,9 @@ export function generateIncidentReport(db: Database.Database, range: DateRange):
     keyValue(doc, "Entry ID", incident.id);
     keyValue(doc, "Timestamp", incident.timestamp);
     riskBadge(doc, incident.riskScore, `Risk Level: ${incident.riskLevel.toUpperCase()}`);
-    keyValue(doc, "Action Taken", incident.actionTaken.toUpperCase());
+    const delivered = incident.actionTaken === "block" && !incident.requestRefused && !incident.answerWithheld;
+    const remark = incident.answerWithheld ? " (answer withheld)" : delivered ? " (recorded by a version that delivered the answer)" : "";
+    keyValue(doc, "Action Taken", incident.actionTaken.toUpperCase() + remark);
     keyValue(doc, "Provider", incident.provider);
     keyValue(doc, "Model", incident.model ?? "—");
 

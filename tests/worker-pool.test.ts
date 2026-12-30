@@ -448,7 +448,8 @@ describe("Requests under way", () => {
     broken.mockImplementation(append);
     expect((await app.request("/v1/chat/completions", request(false))).status).toBe(200);
     expect(rows().map((r) => r.action_taken)).toEqual(["error", "warn"]);
-    // The client got no answer to the first one, and its entry says so.
-    expect(rows()[0]).toMatchObject({ response_body: null, metadata: expect.stringContaining("failedAt") });
+    // The client got no answer to the first one, and its entry says so. What had arrived is in it, with what was found.
+    expect(rows()[0]).toMatchObject({ response_body: '{"choices":[]}', risk_score: rows()[1].risk_score });
+    expect(JSON.parse(String(rows()[0].metadata))).toEqual({ answerNotDelivered: true, failedAt: expect.any(String) });
   });
 });

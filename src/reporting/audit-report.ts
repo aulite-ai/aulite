@@ -1,7 +1,8 @@
 import type Database from "better-sqlite3";
 import { createDoc, header, sectionTitle, paragraph, keyValue, table, footer } from "./pdf.js";
-import { getOverviewStats, getTopCategories, getTopArticleViolations, getTimeSeries, getProviderStats, getContentPackUsage, getContentUsage, getSubscriberUsage, type ContentUsage, type DateRange } from "./stats.js";
+import { getOverviewStats, getTopCategories, getTopArticleViolations, getTimeSeries, getProviderStats, getContentPackUsage, getContentUsage, getSubscriberUsage, type ContentUsage, lastDay, type DateRange } from "./stats.js";
 import { DETECTION_NOTE, REFERENCE_NOTE, REGULATION, RETENTION } from "./legal.js";
+import { remarks } from "./remarks.js";
 import { listAnchors, verifyAnchorsAgainstChain } from "../logging/anchor.js";
 import { verifyChain } from "../logging/audit-log.js";
 import {
@@ -69,7 +70,7 @@ export function generateAuditReport(
   header(
     doc,
     "EU AI Act Compliance Audit Report",
-    `Regulation (EU) 2024/1689 — Art. 12 Record-Keeping | Period: ${range.from} to ${range.to}`,
+    `Regulation (EU) 2024/1689 — Art. 12 Record-Keeping | Period: ${range.from} to ${lastDay(range)}`,
   );
 
   paragraph(doc,
@@ -81,10 +82,11 @@ export function generateAuditReport(
 
   sectionTitle(doc, "1. Monitoring Overview");
 
-  keyValue(doc, "Report Period", `${range.from} — ${range.to}`);
+  keyValue(doc, "Report Period", `${range.from} — ${lastDay(range)}`);
   keyValue(doc, "Total Requests Monitored", overview.totalRequests);
   keyValue(doc, "Requests Flagged", overview.flaggedRequests);
   keyValue(doc, "Requests Blocked (Enforcing Mode)", overview.blockedRequests);
+  if (overview.withheldAnswers > 0) keyValue(doc, "Answers Withheld (Enforcing Mode)", overview.withheldAnswers);
   keyValue(doc, "Clean Requests", overview.passedRequests);
   keyValue(doc, "Average Risk Score", `${overview.avgRiskScore} / 10`);
   keyValue(doc, "Maximum Risk Score", `${overview.maxRiskScore} / 10`);
@@ -127,6 +129,7 @@ export function generateAuditReport(
   } else {
     paragraph(doc, "No detections in this period.");
   }
+  remarks(doc, db, range);
 
   sectionTitle(doc, "4. Detections by Related Provision");
   paragraph(doc,

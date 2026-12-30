@@ -2,7 +2,7 @@
 
 The audit log records two things about every request: **facts** (when, which provider and model, what was detected, the score, what was done) and **text** (the request, the response, and the passages the checks quote). You decide how much of the text is kept and for how long. The facts always stay, and so does the proof that they were not changed.
 
-These settings are about Aulite's own log only. The checks always run on the full text, and the AI provider receives the request unchanged. So does the LLM judge, if you enable it.
+These settings are about Aulite's own log only. The checks always run on the full text, and the AI provider receives the request unchanged. The LLM judge, if you enable it, gets the text unchanged as well, up to `analysis.llmJudge.maxCharacters` and without files if it is longer. An answer that is [withheld](configuration.md#withholding-answers) is recorded like any other.
 
 ## How much text is kept
 

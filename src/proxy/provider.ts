@@ -38,6 +38,29 @@ function getFormat(providerName: string): ApiFormat {
   return providerName === "anthropic" ? "anthropic" : "openai";
 }
 
+/** More levels than any real request has, tool definitions included. */
+export const MAX_NESTING = 100;
+
+/**
+ * Whether JSON has more levels than {@link MAX_NESTING}. Writing JSON takes
+ * time in proportion to its length times its depth: without a limit, one
+ * request within the size limit could hold up all others for seconds.
+ */
+export function isNestedTooDeeply(json: string): boolean {
+  let depth = 0;
+  for (let i = 0; i < json.length; i++) {
+    const c = json.charCodeAt(i);
+    if (c === 0x22) { // a string, up to its closing quote
+      for (i++; i < json.length && json.charCodeAt(i) !== 0x22; i++) if (json.charCodeAt(i) === 0x5c) i++;
+    } else if (c === 0x5b || c === 0x7b) {
+      if (++depth > MAX_NESTING) return true;
+    } else if (c === 0x5d || c === 0x7d) {
+      depth--;
+    }
+  }
+  return false;
+}
+
 /** The request as an object, or null if the body is not a JSON object. */
 export function parseRequest(requestBody: string): Record<string, unknown> | null {
   try {

@@ -62,6 +62,25 @@ describe("Proxy Server", () => {
     expect((await (await app.request("/health")).json()).maxBodyMb).toBe(0.001);
   });
 
+  it("refuses a body that is nested deeper than any real request, at once", async () => {
+    const app = createServer(createTestConfig({ provider: { default: "openai" } }), auditLog);
+    const send = (messages: string) => app.request("/v1/chat/completions", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: `{"model":"gpt-4","messages":${messages}}`,
+    });
+    const nested = (levels: number) => "[".repeat(levels) + "]".repeat(levels);
+    const started = performance.now();
+    const res = await send(`[${Array(4_000).fill(nested(1_000)).join(",")}]`); // 8 MB
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: { type: "invalid_request_error", message: "The request body has more than 100 levels of nesting" } });
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(auditLog.getDatabase().prepare("SELECT action_taken FROM audit_entries").all()).toEqual([{ action_taken: "error" }]);
+
+    // One level is the body itself. These go on to the provider, which is not there.
+    expect((await send(nested(99))).status).toBe(502);
+    expect((await send(nested(100))).status).toBe(400);
+    expect((await send(JSON.stringify([{ role: "user", content: `${nested(500)} \\" ${nested(500)}` }]))).status).toBe(502);
+  });
+
   it("responds to verify endpoint", async () => {
     const app = createServer(createTestConfig(), auditLog);
     const res = await app.request("/verify");

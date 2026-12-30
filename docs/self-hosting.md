@@ -88,7 +88,7 @@ server {
     server_name ai-compliance.company.com;
 
     location / {
-        proxy_pass http://localhost:3000;
+        proxy_pass http://127.0.0.1:3000;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
@@ -99,6 +99,8 @@ server {
     }
 }
 ```
+
+If Aulite runs on the same machine without a container, set `AULITE_HOST=127.0.0.1`, so that it can be reached through the reverse proxy only. With a container, publish the port to this machine only: `-p 127.0.0.1:3000:3000`.
 
 ## Database
 

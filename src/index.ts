@@ -79,12 +79,16 @@ async function main(): Promise<void> {
     resolve(process.cwd(), "dashboard/dist/index.html"),
   ].some(existsSync);
 
-  const server = serve({ fetch: app.fetch, port: config.server.port }, () => {
+  const { host, port } = config.server;
+  // Without a hostname, Node listens on all addresses, IPv6 ones too. That is what 0.0.0.0 has always meant here.
+  // For a name, it takes the first address only: "localhost" could be ::1, where a client of 127.0.0.1 finds nobody.
+  const hostname = host === "localhost" ? "127.0.0.1" : host;
+  const server = serve({ fetch: app.fetch, port, ...(host === "0.0.0.0" ? {} : { hostname }) }, () => {
     printBanner({
       version,
       codename,
-      port: config.server.port,
-      host: config.server.host,
+      port,
+      host,
       provider: config.provider.default,
       mode: config.analysis.mode,
       domains: config.analysis.domains,

@@ -2,6 +2,7 @@ export interface OverviewStats {
   totalRequests: number;
   flaggedRequests: number;
   blockedRequests: number;
+  withheldAnswers: number;
   passedRequests: number;
   errorRequests: number;
   avgRiskScore: number;
@@ -37,10 +38,18 @@ export interface IncidentRecord {
   riskScore: number;
   riskLevel: string;
   actionTaken: string;
+  answerWithheld: boolean;
+  requestRefused: boolean;
   provider: string;
   model: string | null;
   domains: string;
   checksJson: string;
+}
+
+/** Versions before 0.8 recorded an answer that scored for blocking as "block" and delivered it. */
+export function actionLabel({ actionTaken, answerWithheld, requestRefused }: IncidentRecord): string {
+  if (answerWithheld) return "ANSWER WITHHELD";
+  return actionTaken === "block" && !requestRefused ? "BLOCK (DELIVERED)" : actionTaken.toUpperCase();
 }
 
 export interface FullStats {
@@ -62,6 +71,7 @@ export interface HealthInfo {
   auditEntries: number;
   logContent: "full" | "redacted" | "none";
   contentRetentionDays: number | null;
+  withholdAnswers: boolean;
   auth: boolean;
   rateLimit: number | null;
 }

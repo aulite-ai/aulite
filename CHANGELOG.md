@@ -4,6 +4,30 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 
 ## Unreleased
 
+## 0.9.0 "Exhibit" — 2026-12-30
+
+We recommend this update if you set `server.host` to keep Aulite off the network, or if your models stream their thinking: see "Fixed". The bundled rules are the same as before, `aulite-community` `2026.12.5`.
+
+### Added
+- **Answers can be withheld.** With `analysis.withholdAnswers: true` (or `AULITE_WITHHOLD_ANSWERS=true`) in enforcing mode, an answer that scores at the `block` threshold is not delivered: the client gets HTTP 403 with the type `answer_withheld`. Streamed answers then arrive in one piece, because nothing may leave before all of it is checked. It is off by default. [What to know before you turn it on](docs/configuration.md#withholding-answers)
+- `analysis.llmJudge.maxCharacters`: how much of a text the LLM judge is shown, 20,000 characters by default.
+- The entry says when the judge was shown only part of a text (`llm-judge-partial`, a remark with score 0). With `failClosed`, such a text is scored at the `block` threshold: **if you use `failClosed`, set `maxCharacters` above the length of your longest conversations.** The remark is also there when a judged request had files: no check reads them, and nothing said so. The audit and the monitoring report count these entries, and those where the judge gave no answer.
+- The reports, `/api/stats` and the dashboard show withheld answers apart from blocked requests. `/health` shows `withholdAnswers`.
+
+### Changed
+- **The LLM judge reads more, and the right parts.** It was shown the first 4,000 characters of a request and its answer. After a long system prompt it never saw the user's message or the answer, and nothing said so. Now it is shown up to 20,000 characters: of a longer text the start and the end of the messages and of the answer, without images and other files. **A judged long text costs more**: 2 to 3 cents at 20,000 characters, by our estimate. Set `maxCharacters: 4000` for about the old cost.
+- **Startup stops at a setting in `analysis` that cannot be read or does not exist.** Before, `mode: enforce`, `failClosed: yes`, `block: 7,5` or a misspelt name started the proxy with that protection off, and nothing said so. An empty value stops it too, such as `enabled: ${JUDGE}` with `JUDGE` not set, and so does an empty `server.host`. For a section that does not exist there is a warning.
+- What a check could not do, such as `llm-judge-unavailable`, is no longer counted as a detection in reports and statistics. The audit and the monitoring report list it apart.
+- A request with more than 100 levels of nesting is refused with 400. One such request within the size limit could hold up all others for seconds.
+- An answer that arrived and could not be delivered, because the log could not be written or the server stopped, is recorded with its text and what was found in it. The entry has the action `error` and the remark `answerNotDelivered`.
+- When Claude ends a streamed answer with an error, the client is told so. Before, the answer looked complete.
+
+### Fixed
+- **Some streamed answers were recorded only in part, or as empty, and so were not checked.** This happened when the provider answered a streamed request with ordinary JSON, and with models that send their thinking as a list and the answer as text, such as the reasoning models of Mistral. The client received everything. Entries in the log keep what they recorded.
+- **Reports, statistics and the dashboard left out the last day of the period.** With `to=2026-03-31`, everything from 31 March was missing, and the dashboard never showed the requests of today. The last day now counts in full, in UTC. The log itself was always complete: make a report again if you need one that includes its last day. Without `to` it was only the last second of the day.
+- Answers that a version before 0.8 recorded as `block` and delivered all the same were counted as blocked requests.
+- **`server.host` and `AULITE_HOST` had no effect.** Aulite listened on all addresses of the machine, also with `127.0.0.1`. If you set one of them to another address than `0.0.0.0`, check that your clients use it: Aulite now listens there and nowhere else. The default is unchanged.
+
 ## 0.8.0 "Docket" — 2026-12-29
 
 The bundled rules are now `aulite-community` `2026.12.5`.

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { riskColor, riskLabel, formatCategory, type IncidentRecord } from "@/lib/api";
+import { actionLabel, riskColor, riskLabel, formatCategory, type IncidentRecord } from "@/lib/api";
 import { useDateRange } from "@/hooks/useDateRange";
 import { useStats } from "@/hooks/useStats";
 import { DateRange } from "@/components/DateRange";
@@ -72,7 +72,7 @@ export function Requests() {
                     <td className="px-4 py-3 text-xs">{riskLabel(inc.riskLevel)}</td>
                     <td className="px-4 py-3">
                       <span className={`text-xs font-medium ${inc.actionTaken === "block" ? "text-red-600" : "text-amber-600"}`}>
-                        {inc.actionTaken.toUpperCase()}
+                        {actionLabel(inc)}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-xs text-gray-500">{inc.model ?? "—"}</td>
@@ -103,7 +103,7 @@ export function Requests() {
                   </dd>
                   <dt className="text-gray-400">Action</dt>
                   <dd className={selected.actionTaken === "block" ? "text-red-600 font-medium" : "text-amber-600 font-medium"}>
-                    {selected.actionTaken.toUpperCase()}
+                    {actionLabel(selected)}
                   </dd>
                   <dt className="text-gray-400">Provider</dt>
                   <dd>{selected.provider}</dd>

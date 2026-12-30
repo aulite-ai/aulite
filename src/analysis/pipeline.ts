@@ -2,7 +2,9 @@ import type { AuliteConfig } from "../config/types.js";
 import type { CheckResult, RiskResult } from "./types.js";
 import { scoreToLevel } from "./types.js";
 import { PII_PATTERN_COUNT } from "./checks/pii.js";
-import { checkLlmJudge, JUDGE_UNUSABLE_CHECK, JUDGE_UNAVAILABLE_CHECK } from "./checks/llm-judge.js";
+import {
+  checkLlmJudge, judgedText, DEFAULT_JUDGED_CHARACTERS, JUDGE_PARTIAL_CHECK, JUDGE_UNUSABLE_CHECK, JUDGE_UNAVAILABLE_CHECK,
+} from "./checks/llm-judge.js";
 import { checkLimitMs, poolFor, type Outcome } from "./worker-pool.js";
 import { loadRulePacks } from "../rules/loader.js";
 import type { CompiledRule } from "../rules/types.js";
@@ -14,13 +16,19 @@ import { logger } from "../utils/logger.js";
  */
 export const CHECKS_UNFINISHED = "checks-unfinished";
 
+/** Checks that say what was not looked at. They can have a score, so that the text does not pass as clean, and are no findings. */
+export const LIMIT_CHECKS: readonly string[] = [
+  CHECKS_UNFINISHED, JUDGE_PARTIAL_CHECK, JUDGE_UNAVAILABLE_CHECK, JUDGE_UNUSABLE_CHECK,
+];
+
+/** `answerIsText`: the response is the text of the answer itself, and not JSON it is in. */
 export async function runPipeline(
   requestText: string,
   responseText: string | null,
   config: AuliteConfig,
+  answerIsText = false,
 ): Promise<RiskResult> {
   const allChecks: CheckResult[] = [];
-  const fullText = responseText ? `${requestText}\n---\n${responseText}` : requestText;
 
   const { rules, prompt } = loadRulePacks(config.analysis.domains, config.analysis.rulesDir);
 
@@ -39,8 +47,10 @@ export async function runPipeline(
     if (anthropicConfig) {
       logger.debug("Triggering LLM Judge", { reason: level1MaxScore > 0 ? "level1_flag" : "sample" });
 
+      const limit = config.analysis.llmJudge.maxCharacters ?? DEFAULT_JUDGED_CHARACTERS;
+      const judged = judgedText(requestText, responseText || null, limit, answerIsText);
       const judgeResult = await checkLlmJudge(
-        fullText,
+        judged.text,
         anthropicConfig.apiKey,
         config.analysis.llmJudge.model,
         prompt,
@@ -54,6 +64,10 @@ export async function runPipeline(
         allChecks.push(withFailureScore(judgeResult, config));
       } else if (judgeResult) {
         allChecks.push(judgeResult);
+      }
+      if (judged.leftOut && judgeResult?.check !== JUDGE_UNAVAILABLE_CHECK) {
+        const remark = partlyJudged(judged.leftOut, limit);
+        allChecks.push(judged.leftOut === "words" ? withFailureScore(remark, config) : remark);
       }
     }
   }
@@ -119,11 +133,29 @@ function unfinished({ patternsDone, stopped }: Outcome, rules: CompiledRule[], c
 }
 
 /**
- * Score a judge result that carries no verdict.
+ * A remark, not a finding: the verdict stands for less than the whole text. It
+ * has no score of its own, because the patterns have read everything, and a
+ * request the judge was not asked about at all has none either.
+ */
+function partlyJudged(leftOut: "words" | "files", limit: number): CheckResult {
+  return {
+    check: JUDGE_PARTIAL_CHECK,
+    riskScore: 0,
+    riskLevel: "none",
+    details: leftOut === "words"
+      ? `The LLM judge was not shown the whole text, which is longer than ${limit} characters.`
+      : "The LLM judge was shown all of the text, and not the files that came with it. No check reads files.",
+  };
+}
+
+/**
+ * Score a judge result that carries no verdict, or the remark that a verdict
+ * was given without having seen all of the words.
  *
  * An unreadable verdict is raised to the warn threshold: the judged text can
- * cause it, so it is never counted as clean. An unreachable judge is recorded
- * with no score. With `failClosed`, both are scored at the block threshold.
+ * cause it, so it is never counted as clean. The other two are recorded with
+ * no score. With `failClosed`, all are scored at the block threshold: whoever
+ * writes the text decides how long it is, and what is in the middle of it.
  */
 function withFailureScore(result: CheckResult, config: AuliteConfig): CheckResult {
   const { warn, block } = config.analysis.thresholds;

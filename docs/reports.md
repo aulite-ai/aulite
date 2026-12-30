@@ -14,9 +14,9 @@ What all of them have in common:
 
 A summary of the log for the period, with the checks of its integrity. Art. 12 requires high-risk AI systems to allow for the automatic recording of events. Contents:
 
-1. Monitoring overview — total requests, flagged, blocked, detection rate
+1. Monitoring overview — total requests, flagged, blocked, answers withheld, detection rate
 2. Risk distribution — breakdown by risk level
-3. Detections by category — with counts and the provision each category relates to
+3. Detections by category — with counts and the provision each category relates to, and in how many entries a check was limited (the LLM judge gave no answer or was shown only part of what was sent, or the patterns did not finish). These are not counted as detections, also where they gave the entry its score
 4. Detections by related provision
 5. Activity timeline — requests and risk scores over time
 6. Provider and model usage breakdown
@@ -62,7 +62,7 @@ Requests, scores, detections, providers and models over time, and the rule conte
 
 **Endpoint:** `GET /api/reports/incidents?from=2026-01-01&to=2026-03-31`
 
-Lists the requests that were blocked or scored 7 or higher, with time, score, action, checks and related provisions. **Such a request is not a serious incident by itself.** A serious incident is one that leads to death or serious harm to health, a serious and irreversible disruption of critical infrastructure, an infringement of obligations protecting fundamental rights, or serious harm to property or the environment (Art. 3(49)).
+Lists the requests that were blocked, had their answer withheld or scored 7 or higher, with time, score, action, checks and related provisions. **Such a request is not a serious incident by itself.** A serious incident is one that leads to death or serious harm to health, a serious and irreversible disruption of critical infrastructure, an infringement of obligations protecting fundamental rights, or serious harm to property or the environment (Art. 3(49)).
 
 Who reports a serious incident:
 

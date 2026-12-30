@@ -3,7 +3,7 @@
 <img src="docs/banner.jpg" alt="Aulite — EU AI Act Compliance Proxy" width="100%" />
 
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-755%20passing-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/tests-874%20passing-brightgreen.svg)]()
 [![Docker Pulls](https://img.shields.io/docker/pulls/el1ght/aulite.svg?logo=docker&logoColor=white)](https://hub.docker.com/r/el1ght/aulite)
 [![Docker Size](https://img.shields.io/docker/image-size/el1ght/aulite/latest?logo=docker&logoColor=white&label=image)](https://hub.docker.com/r/el1ght/aulite)
 [![Node](https://img.shields.io/badge/node-%3E%3D22-339933.svg?logo=node.js&logoColor=white)]()
@@ -92,7 +92,7 @@ Open `http://localhost:3000` for the dashboard.
 **Two Modes**
 
 - **Advisory** (default) — nothing is blocked; risks are recorded and flagged
-- **Enforcing** — a request that scores at or above your threshold is refused with HTTP 403 before it reaches the AI provider. Answers of the model are checked and recorded, but always delivered
+- **Enforcing** — a request that scores at or above your threshold is refused with HTTP 403 before it reaches the AI provider. Answers of the model are checked and recorded. They are delivered, unless you choose to [withhold](docs/configuration.md#withholding-answers) those at the threshold too
 
 **Compliance Domains**
 

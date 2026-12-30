@@ -18,8 +18,8 @@ OpenAI-compatible chat completions endpoint. Forwards requests to the configured
 
 **Responses:**
 - `200` — proxied successfully
-- `400` — the request body is not a JSON object; it is recorded and not forwarded
-- `403` — blocked by compliance check (enforcing mode)
+- `400` — the request body is not a JSON object, or has more than 100 levels of nesting; it is recorded and not forwarded
+- `403` — the request was blocked (`compliance_violation`), or its answer was withheld (`answer_withheld`); enforcing mode only
 - `401` — invalid or missing API key
 - `413` — the request body is larger than `server.maxBodyMb`; it is neither recorded nor forwarded
 - `429` — rate limit exceeded
@@ -45,6 +45,27 @@ OpenAI-compatible chat completions endpoint. Forwards requests to the configured
 }
 ```
 
+### Withheld Answer (403)
+
+Only with [`analysis.withholdAnswers`](configuration.md#withholding-answers). The provider has answered, and the answer scored at the `block` threshold. The details name the findings and do not quote the text they were found in. The reply is JSON for streamed requests as well. An error of the provider is no answer: it is passed on with its own status.
+
+```json
+{
+  "error": {
+    "message": "Answer withheld by Aulite compliance proxy",
+    "type": "answer_withheld",
+    "details": [
+      {
+        "check": "keywords",
+        "score": 8,
+        "details": "[discrimination_age] Matched 1 passage(s). Dir. 2000/78/EC; EU Charter Art. 21 — Age discrimination",
+        "articleRef": "Dir. 2000/78/EC; EU Charter Art. 21 — Age discrimination"
+      }
+    ]
+  }
+}
+```
+
 ## Monitoring
 
 ### GET /health
@@ -54,7 +75,7 @@ Returns system status.
 ```json
 {
   "status": "ok",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "mode": "advisory",
   "domains": ["hr", "finance"],
   "rulesLoaded": 65,
@@ -73,6 +94,7 @@ Returns system status.
   "contentRetentionDays": null,
   "checkTimeoutSeconds": 30,
   "maxBodyMb": 10,
+  "withholdAnswers": false,
   "auth": true,
   "rateLimit": 60
 }
@@ -99,11 +121,13 @@ Returns compliance statistics for the dashboard.
 
 **Query parameters:**
 - `from` — start date, `YYYY-MM-DD`, optionally with a time (`2027-01-31T12:00:00Z`); default: 30 days ago
-- `to` — end date, same form; default: today
+- `to` — end date, same form; the whole day is included; default: today
+
+Days and times are in UTC.
 
 A value in any other form is ignored and the default is used.
 
-**Response:** JSON with `overview`, `topCategories`, `topArticles`, `timeSeries`, `providers`, `incidents`.
+**Response:** JSON with `overview`, `topCategories`, `topArticles`, `timeSeries`, `providers`, `incidents`. In `overview`, `blockedRequests` counts requests that were refused and `withheldAnswers` those whose answer was held back. An answer that a version before 0.8 recorded as `block` and delivered all the same is in neither, unless the log keeps no text and the request named no model: then nothing tells it from a refused request.
 
 ## Reports
 
@@ -121,7 +145,7 @@ Generates an Art. 27 Fundamental Rights Impact Assessment draft (PDF).
 
 ### GET /api/reports/incidents
 
-Generates a list of the requests that were blocked or scored 7 or higher (PDF), for a person to assess as possible serious incidents (Art. 73).
+Generates a list of the requests that were blocked, had their answer withheld or scored 7 or higher (PDF), for a person to assess as possible serious incidents (Art. 73).
 
 ### GET /api/reports/monitoring
 

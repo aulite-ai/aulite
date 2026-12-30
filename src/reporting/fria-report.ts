@@ -1,6 +1,6 @@
 import type Database from "better-sqlite3";
 import { createDoc, header, sectionTitle, paragraph, keyValue, table, footer } from "./pdf.js";
-import { getOverviewStats, getTopCategories, getTopArticleViolations, type DateRange } from "./stats.js";
+import { getOverviewStats, getTopCategories, getTopArticleViolations, lastDay, type DateRange } from "./stats.js";
 import { DETECTION_NOTE, FRIA_TEMPLATE_NOTE, FRIA_WHO, HIGH_RISK_APPLICATION, REFERENCE_NOTE, REGULATION } from "./legal.js";
 
 /**
@@ -19,7 +19,7 @@ export function generateFriaReport(db: Database.Database, range: DateRange, syst
   header(
     doc,
     "Fundamental Rights Impact Assessment",
-    `EU AI Act Art. 27 — FRIA Draft | Based on monitoring data: ${range.from} to ${range.to}`,
+    `EU AI Act Art. 27 — FRIA Draft | Based on monitoring data: ${range.from} to ${lastDay(range)}`,
   );
 
   paragraph(doc,
@@ -65,7 +65,7 @@ export function generateFriaReport(db: Database.Database, range: DateRange, syst
   paragraph(doc, "Description of the period of time and frequency with which the AI system is intended to be used.");
   doc.moveDown(0.3);
 
-  keyValue(doc, "Monitoring Period (observed)", `${range.from} — ${range.to}`);
+  keyValue(doc, "Monitoring Period (observed)", `${range.from} — ${lastDay(range)}`);
   keyValue(doc, "Total Interactions Recorded", overview.totalRequests);
 
   if (overview.totalRequests > 0) {
@@ -115,6 +115,7 @@ export function generateFriaReport(db: Database.Database, range: DateRange, syst
   keyValue(doc, "Requests Scored Critical (9-10)", overview.riskDistribution["critical"] ?? 0);
   keyValue(doc, "Requests Scored High (7-8)", overview.riskDistribution["high"] ?? 0);
   keyValue(doc, "Requests Blocked", overview.blockedRequests);
+  if (overview.withheldAnswers > 0) keyValue(doc, "Answers Withheld", overview.withheldAnswers);
 
   if (topArticles.length > 0) {
     doc.moveDown(0.5);
@@ -167,6 +168,7 @@ export function generateFriaReport(db: Database.Database, range: DateRange, syst
   paragraph(doc, "Technical measures available in Aulite:");
   paragraph(doc, "  • Advisory mode: requests above the threshold are logged and flagged for review");
   paragraph(doc, "  • Enforcing mode: requests at the block threshold are stopped before they reach the AI provider");
+  paragraph(doc, "  • Enforcing mode with answers withheld, if configured: an answer at the block threshold is not delivered either");
   paragraph(doc, "  • Records that support the deployer's own monitoring of the system (Art. 26(5))");
 
   doc.moveDown(0.3);
