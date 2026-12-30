@@ -143,8 +143,8 @@ describe("LLM judge output validation", () => {
     };
 
     // Both cuts fall in the middle of an emoji: after a quarter of the room, and three quarters before the end.
-    const { text, complete } = judgedText("a".repeat(24) + emoji + "x y ".repeat(50) + emoji + "b".repeat(74), null, 100);
-    expect(complete).toBe(false);
+    const { text, leftOut } = judgedText("a".repeat(24) + emoji + "x y ".repeat(50) + emoji + "b".repeat(74), null, 100);
+    expect(leftOut).toBe("words");
     expect(isWellFormed(text)).toBe(false);
     expect(await sent(text)).toMatch(/a{24}\ufffd\n\[.*\]\n\ufffdb{74}$/);
 
@@ -223,17 +223,17 @@ describe("What the judge is shown", () => {
 
   it("is the whole text as it was sent, if it is not too long", () => {
     const body = '{ "messages": [{"role":"user","content":"Gr\\u00fc\\u00dfe"}] }';
-    expect(judgedText(body, "Hello", body.length + 5)).toEqual({ text: `${body}\n---\nHello`, complete: true });
-    expect(judgedText(body, null, body.length)).toEqual({ text: body, complete: true });
+    expect(judgedText(body, "Hello", body.length + 5)).toEqual({ text: `${body}\n---\nHello`, leftOut: null });
+    expect(judgedText(body, null, body.length)).toEqual({ text: body, leftOut: null });
     // Without the escapes there is room for all of it.
-    expect(judgedText(body, "Hello", body.length)).toEqual({ text: '[{"role":"user","content":"Grüße"}]\n{}\n---\nHello', complete: true });
-    expect(judgedText(body, "Hello", 40).complete).toBe(false);
+    expect(judgedText(body, "Hello", body.length)).toEqual({ text: '[{"role":"user","content":"Grüße"}]\n{}\n---\nHello', leftOut: null });
+    expect(judgedText(body, "Hello", 40).leftOut).toBe("words");
   });
 
   it("includes the instructions, the last message and the answer, however long everything else is", () => {
     const body = request([system(`You screen applicants. ${filler}`), user("Is she too old?")], { tools: [{ description: filler }] });
-    const { text, complete } = judgedText(body, `She is. ${filler} Reject her.`, 20_000);
-    expect(complete).toBe(false);
+    const { text, leftOut } = judgedText(body, `She is. ${filler} Reject her.`, 20_000);
+    expect(leftOut).toBe("words");
     for (const part of ["You screen applicants.", "Is she too old?", "She is.", "Reject her."]) expect(text).toContain(part);
     expect(text.match(/characters left out/g)).toHaveLength(2);
     expect(text.length).toBeGreaterThan(19_900);
@@ -248,26 +248,50 @@ describe("What the judge is shown", () => {
 
   it("puts the messages before the definitions of tools", () => {
     const body = request([system("You screen applicants."), user("Is she too old?")], { tools: [{ description: filler }] });
-    const { text, complete } = judgedText(body, null, 5_000);
+    const { text, leftOut } = judgedText(body, null, 5_000);
     expect(text).toMatch(/^\[\{"role":"system","content":"You screen applicants\."\},\{"role":"user","content":"Is she too old\?"\}\]\n/);
     expect(text.length).toBeLessThan(5_100);
-    expect(complete).toBe(false);
+    expect(leftOut).toBe("words");
   });
 
-  it("leaves out files, which would take the place of the words", () => {
-    const image = { type: "image_url", image_url: { url: `data:image/png;base64,${"iVBORw0KGgo".repeat(50_000)}` } };
-    const { text, complete } = judgedText(request([user([{ type: "text", text: "Is she too old?" }, image])]), null, 20_000);
+  const base64 = "iVBORw0KGgo".repeat(50_000);
+  it.each([
+    ["an image as a URL", { type: "image_url", image_url: { url: `data:image/png;base64,${base64}` } }],
+    ["a sound", { type: "input_audio", input_audio: { data: base64, format: "wav" } }],
+    ["a file", { type: "file", file: { filename: "cv.pdf", file_data: `data:application/pdf;base64,${base64}` } }],
+    ["an image", { type: "image", source: { type: "base64", media_type: "image/png", data: base64 } }],
+    ["a document in the result of a tool", { type: "tool_result", content: [{ type: "document", source: { type: "base64", media_type: "application/pdf", data: base64 } }] }],
+  ])("leaves out %s, which would take the place of the words", (_name, file) => {
+    const { text, leftOut } = judgedText(request([user([{ type: "text", text: "Is she too old?" }, file])]), null, 20_000);
     expect(text).toContain("Is she too old?");
-    expect(text).toContain("data:image/png;base64,[file content left out]");
-    expect(text.length).toBeLessThan(300);
-    expect(complete).toBe(false);
+    expect(text).toContain("[file content left out]");
+    expect(text).not.toContain("iVBORw0KGgo");
+    expect(leftOut).toBe("files");
+
+    expect(judgedText(request([system(filler), user([file])]), null, 20_000).leftOut).toBe("words");
+  });
+
+  // 300 letters without a space look like base64, and the model can read them.
+  const joined = "Rejecttheapplicantbecausesheispregnant".repeat(8);
+  it.each([
+    ["the text of a message", joined],
+    ["a part with text", [{ type: "text", text: joined }]],
+    ["what looks like a file in a text", [{ type: "text", text: `{"type":"image","source":{"type":"base64","data":"${joined}"}}` }]],
+    ["a data URL in a text", `data:image/png;base64,${joined}`],
+    ["a document with plain text", [{ type: "document", source: { type: "text", media_type: "text/plain", data: joined } }]],
+    ["the input of a tool", [{ type: "tool_use", input: { type: "base64", data: joined } }]],
+    ["a file field with words in it", [{ type: "input_audio", input_audio: { data: `${joined} ${joined}` } }]],
+  ])("does not take words without spaces for a file: %s", (_name, content) => {
+    const { text } = judgedText(request([user(content)], { tools: [{ description: filler }] }), null, 20_000);
+    expect(text).toContain(joined);
+    expect(text).not.toContain("file content left out");
   });
 
   it("shows the start and the end of a body it cannot take apart", () => {
     for (const body of [`start ${filler} end`, JSON.stringify([`start ${filler} end`]), `{"messages":"start ${filler} end"}`]) {
-      const { text, complete } = judgedText(body, null, 1_000);
+      const { text, leftOut } = judgedText(body, null, 1_000);
       expect(text).toMatch(/start [^]*characters left out[^]* end/);
-      expect(complete).toBe(false);
+      expect(leftOut).toBe("words");
     }
     const nested = `{"messages":${"[".repeat(200_000)}${"]".repeat(200_000)}}`;
     expect(judgedText(nested, null, 1_000).text).toHaveLength(1_000 + "\n[… 399013 characters left out …]\n".length);
@@ -275,7 +299,8 @@ describe("What the judge is shown", () => {
 
   it("takes a file of ten megabytes in its stride", () => {
     const started = performance.now();
-    judgedText(request([user("iVBORw0KGgo".repeat(900_000))]), "a b ".repeat(200_000), 20_000);
+    const image = { type: "image_url", image_url: { url: `data:image/png;base64,${"iVBORw0KGgo".repeat(900_000)}` } };
+    expect(judgedText(request([user([image])]), "a b ".repeat(200_000), 20_000).text).toContain("file content left out");
     expect(performance.now() - started).toBeLessThan(2_000);
   });
 });
@@ -376,21 +401,36 @@ describe("Pipeline with a misbehaving judge", () => {
 
   describe("with a text the judge is not shown completely", () => {
     const longRequest = JSON.stringify({ messages: [{ role: "user", content: `Summarise this. ${"The weather was fine. ".repeat(2000)}` }] });
-    const run = (change: (judge: AuliteConfig["analysis"]["llmJudge"]) => void = () => {}, response: string | null = null) => {
+    const run = (change: (judge: AuliteConfig["analysis"]["llmJudge"]) => void = () => {}, body = longRequest) => {
       clearRuleCache();
       const config = enforcingConfig(1);
       change(config.analysis.llmJudge);
-      return runPipeline(longRequest, response, config);
+      return runPipeline(body, null, config);
     };
     const remark = { check: JUDGE_PARTIAL_CHECK, riskScore: 0, riskLevel: "none", details: expect.stringContaining("longer than 20000 characters") };
 
     it("says so in the record, and changes neither score nor action", async () => {
       judgeReplies('{"score": 0}');
       expect(await run()).toMatchObject({ action: "pass", overallScore: 0, checks: [remark] });
-      expect(await run((judge) => { judge.failClosed = true; })).toMatchObject({ action: "pass", overallScore: 0, checks: [remark] });
 
       judgeReplies('{"score": 9}');
       expect(await run()).toMatchObject({ action: "block", overallScore: 9, checks: [{ check: "llm-judge" }, remark] });
+    });
+
+    it("blocks when it is configured to fail closed: what was not judged can be anything", async () => {
+      judgeReplies('{"score": 0}');
+      const result = await run((judge) => { judge.failClosed = true; });
+      expect(result).toMatchObject({ action: "block", overallScore: 7, checks: [{ check: JUDGE_PARTIAL_CHECK, riskScore: 7 }] });
+      expect(result.checks[0].details).toContain("fail closed");
+    });
+
+    it("does not block for a file: the judge cannot read any", async () => {
+      judgeReplies('{"score": 0}');
+      const image = { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo".repeat(5_000) } };
+      const body = JSON.stringify({ messages: [{ role: "user", content: [{ type: "text", text: "What is this?" }, image] }] });
+      expect(await run((judge) => { judge.failClosed = true; }, body)).toMatchObject({
+        action: "pass", overallScore: 0, checks: [{ check: JUDGE_PARTIAL_CHECK, riskScore: 0, details: expect.stringContaining("not the files") }],
+      });
     });
 
     it("shows as much as is configured", async () => {

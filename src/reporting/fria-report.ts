@@ -1,6 +1,6 @@
 import type Database from "better-sqlite3";
 import { createDoc, header, sectionTitle, paragraph, keyValue, table, footer } from "./pdf.js";
-import { getOverviewStats, getTopCategories, getTopArticleViolations, type DateRange } from "./stats.js";
+import { getOverviewStats, getTopCategories, getTopArticleViolations, lastDay, type DateRange } from "./stats.js";
 import { DETECTION_NOTE, FRIA_TEMPLATE_NOTE, FRIA_WHO, HIGH_RISK_APPLICATION, REFERENCE_NOTE, REGULATION } from "./legal.js";
 
 /**
@@ -19,7 +19,7 @@ export function generateFriaReport(db: Database.Database, range: DateRange, syst
   header(
     doc,
     "Fundamental Rights Impact Assessment",
-    `EU AI Act Art. 27 — FRIA Draft | Based on monitoring data: ${range.from} to ${range.to}`,
+    `EU AI Act Art. 27 — FRIA Draft | Based on monitoring data: ${range.from} to ${lastDay(range)}`,
   );
 
   paragraph(doc,
@@ -65,7 +65,7 @@ export function generateFriaReport(db: Database.Database, range: DateRange, syst
   paragraph(doc, "Description of the period of time and frequency with which the AI system is intended to be used.");
   doc.moveDown(0.3);
 
-  keyValue(doc, "Monitoring Period (observed)", `${range.from} — ${range.to}`);
+  keyValue(doc, "Monitoring Period (observed)", `${range.from} — ${lastDay(range)}`);
   keyValue(doc, "Total Interactions Recorded", overview.totalRequests);
 
   if (overview.totalRequests > 0) {

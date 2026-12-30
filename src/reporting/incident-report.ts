@@ -1,6 +1,6 @@
 import type Database from "better-sqlite3";
 import { createDoc, header, sectionTitle, paragraph, keyValue, riskBadge, table, footer } from "./pdf.js";
-import { getIncidents, type DateRange } from "./stats.js";
+import { getIncidents, lastDay, type DateRange } from "./stats.js";
 import {
   DETECTION_NOTE, HIGH_RISK_APPLICATION, INCIDENT_DEADLINES, INCIDENT_TEMPLATE_NOTE, INCIDENT_WHO, REFERENCE_NOTE,
   REGULATION, SERIOUS_INCIDENT,
@@ -26,7 +26,7 @@ export function generateIncidentReport(db: Database.Database, range: DateRange):
   header(
     doc,
     "AI Incident Report",
-    `Events to assess under Arts. 26(5) and 73 of the EU AI Act | Period: ${range.from} to ${range.to}`,
+    `Events to assess under Arts. 26(5) and 73 of the EU AI Act | Period: ${range.from} to ${lastDay(range)}`,
   );
 
   paragraph(doc,
@@ -50,7 +50,7 @@ export function generateIncidentReport(db: Database.Database, range: DateRange):
 
   sectionTitle(doc, "Summary of Events");
 
-  keyValue(doc, "Report Period", `${range.from} — ${range.to}`);
+  keyValue(doc, "Report Period", `${range.from} — ${lastDay(range)}`);
   keyValue(doc, "Events to Assess", incidents.length);
 
   const withheld = incidents.filter((i) => i.answerWithheld).length;

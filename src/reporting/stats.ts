@@ -9,7 +9,13 @@ import {
 
 export interface DateRange {
   from: string; // ISO date
+  /** Compared as text with the time of an entry: to include all of a day, it has to end with its last millisecond. */
   to: string;
+}
+
+/** The end of a period in words: a day that is included completely is named by its date. */
+export function lastDay({ to }: DateRange): string {
+  return to.replace("T23:59:59.999Z", "");
 }
 
 export interface OverviewStats {

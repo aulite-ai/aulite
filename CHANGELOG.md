@@ -7,7 +7,7 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 ### Added
 - **Answers can be withheld.** With `analysis.withholdAnswers: true` (or `AULITE_WITHHOLD_ANSWERS=true`) in enforcing mode, an answer that scores at the `block` threshold is not delivered: the client gets HTTP 403 with the type `answer_withheld`. Streamed answers then arrive in one piece, because nothing may leave before all of it is checked. It is off by default. [What to know before you turn it on](docs/configuration.md#withholding-answers)
 - `analysis.llmJudge.maxCharacters`: how much of a text the LLM judge is shown, 20,000 characters by default.
-- The entry says when the judge was shown only part of a text (`llm-judge-partial`, a remark with score 0). The audit and the monitoring report count these entries, and those where the judge gave no answer.
+- The entry says when the judge was shown only part of a text (`llm-judge-partial`, a remark with score 0). With `failClosed`, such a text is scored at the `block` threshold: **if you use `failClosed`, set `maxCharacters` above the length of your longest conversations.** Only files may be missing, which the judge cannot read. The audit and the monitoring report count these entries, and those where the judge gave no answer.
 - The reports, `/api/stats` and the dashboard show withheld answers apart from blocked requests. `/health` shows `withholdAnswers`.
 
 ### Changed
@@ -16,6 +16,7 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 - Remarks without a score, such as `llm-judge-unavailable`, are no longer counted as detections in reports and statistics.
 
 ### Fixed
+- **Reports, statistics and the dashboard left out the last day of the period.** With `to=2026-03-31`, everything from 31 March was missing, and the dashboard never showed the requests of today. The last day now counts in full, in UTC. The log itself was always complete: make a report again if you need one that includes its last day. Without `to` it was only the last second of the day.
 - **`server.host` and `AULITE_HOST` had no effect.** Aulite listened on all addresses of the machine, also with `127.0.0.1`. If you set one of them to another address than `0.0.0.0`, check that your clients use it: Aulite now listens there and nowhere else. The default is unchanged.
 
 ## 0.8.0 "Docket" — 2026-12-29

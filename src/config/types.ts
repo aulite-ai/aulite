@@ -41,7 +41,8 @@ export interface AuliteConfig {
       /**
        * What a triggered judge that gives no verdict means. Off (default): an
        * unreadable verdict is a warning and an unreachable judge changes nothing.
-       * On: either one is scored at the block threshold.
+       * On: either one is scored at the block threshold, and so is a verdict on
+       * part of the words.
        */
       failClosed?: boolean;
       /** How much of the text the judge is shown. Of a longer one it gets the start and the end. Default: 20000. */

@@ -1,6 +1,6 @@
 import type Database from "better-sqlite3";
 import { createDoc, header, sectionTitle, paragraph, keyValue, table, footer } from "./pdf.js";
-import { getContentPackUsage, getOverviewStats, getTopCategories, getTopArticleViolations, getTimeSeries, getProviderStats, type DateRange } from "./stats.js";
+import { getContentPackUsage, getOverviewStats, getTopCategories, getTopArticleViolations, getTimeSeries, getProviderStats, lastDay, type DateRange } from "./stats.js";
 import { DETECTION_NOTE, REFERENCE_NOTE, REGULATION } from "./legal.js";
 import { remarks } from "./remarks.js";
 
@@ -21,7 +21,7 @@ export function generateMonitoringReport(db: Database.Database, range: DateRange
   header(
     doc,
     "Post-Market Monitoring Report",
-    `EU AI Act Art. 72 — Monitoring Data | Period: ${range.from} to ${range.to}`,
+    `EU AI Act Art. 72 — Monitoring Data | Period: ${range.from} to ${lastDay(range)}`,
   );
 
   paragraph(doc,
@@ -43,7 +43,7 @@ export function generateMonitoringReport(db: Database.Database, range: DateRange
     "responses routed through it; it knows nothing of use that does not pass through it.",
   );
 
-  keyValue(doc, "Monitoring Period", `${range.from} — ${range.to}`);
+  keyValue(doc, "Monitoring Period", `${range.from} — ${lastDay(range)}`);
   keyValue(doc, "Total Interactions Monitored", overview.totalRequests);
   keyValue(doc, "Requests Flagged", overview.flaggedRequests);
   keyValue(doc, "Requests Blocked (Enforcing Mode)", overview.blockedRequests);

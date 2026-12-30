@@ -121,7 +121,9 @@ Returns compliance statistics for the dashboard.
 
 **Query parameters:**
 - `from` — start date, `YYYY-MM-DD`, optionally with a time (`2027-01-31T12:00:00Z`); default: 30 days ago
-- `to` — end date, same form; default: today
+- `to` — end date, same form; the whole day is included; default: today
+
+Days and times are in UTC.
 
 A value in any other form is ignored and the default is used.
 

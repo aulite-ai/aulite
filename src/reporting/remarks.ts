@@ -5,7 +5,7 @@ import { paragraph } from "./pdf.js";
 import { getRemarks, type DateRange } from "./stats.js";
 
 const REMARKS: Record<string, string> = {
-  [JUDGE_PARTIAL_CHECK]: "the LLM judge was shown only part of a long text",
+  [JUDGE_PARTIAL_CHECK]: "the LLM judge was shown only part of what was sent",
   [JUDGE_UNAVAILABLE_CHECK]: "the LLM judge was asked and gave no answer",
   [JUDGE_UNUSABLE_CHECK]: "the answer of the LLM judge could not be used",
   [CHECKS_UNFINISHED]: "the pattern checks did not finish",

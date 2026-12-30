@@ -31,7 +31,7 @@ analysis:
     enabled: false
     model: claude-sonnet-4-6
     sampleRate: 0.1
-    failClosed: false     # true: no verdict from a triggered judge is scored for blocking
+    failClosed: false     # true: no verdict from a triggered judge, or one on part of a text, is scored for blocking
     maxCharacters: 20000  # how much of a text the judge is shown
   withholdAnswers: false  # true, in enforcing mode: hold back answers at the block threshold too
   thresholds:
@@ -110,7 +110,7 @@ What to know before you turn it on:
 
 - **Streamed answers arrive in one piece.** What has been sent cannot be taken back, so Aulite waits until the answer is complete and checked. Your users see nothing until then. A reverse proxy or a client that gives up after a time without data needs a limit longer than your longest answer takes.
 - **The answer was generated and is billed** by the provider all the same.
-- **An answer that could not be checked is withheld too**: when the patterns did not finish in time, and with `failClosed` when the judge gave no verdict.
+- **An answer that could not be checked is withheld too**: when the patterns did not finish in time, and with `failClosed` when the judge gave no verdict or did not see all of the text.
 - The text of a withheld answer is in the audit log, as far as `logging.content` keeps text. The reply to the client does not quote it.
 - It has no effect in advisory mode. Startup says so.
 
@@ -146,16 +146,18 @@ The LLM Judge is a secondary analysis layer that uses Claude to semantically eva
 
 **Long texts.** Of a text over `maxCharacters`, the judge gets the parts that say most, with a note where something is missing:
 
-- Images and other files are left out first; the judge cannot read them. If the rest fits, it gets all of it.
+- Images and other files that are part of a message are left out first; the judge cannot read them. If the rest fits, it gets all of it.
 - The answer may take half of the room, or more if the request is short.
 - Of the request, the messages come before the definitions of tools and the parameters.
 - Of what is still too long, it gets the start, with the instructions, and the end, with what is asked now.
 
-The audit entry then has an `llm-judge-partial` check: a remark with score 0, which changes neither the score nor the action, also with `failClosed`. The reports count these entries. If you see many, raise `maxCharacters`. The patterns always read everything.
+The audit entry then has an `llm-judge-partial` check: a remark with score 0, which changes neither the score nor the action. The reports count these entries. If you see many, raise `maxCharacters`. The patterns always read everything.
+
+Whoever writes a long text can put something in the middle of it, where the judge does not look. With `failClosed`, a text the judge was asked about and did not see completely is therefore scored at the `block` threshold; only files may be missing. **If you use `failClosed`, set `maxCharacters` above the length of your longest conversations**, or they are rejected in enforcing mode when the judge is asked about them.
 
 The judge's reply is treated as untrusted, because the text it evaluates can steer what it writes.
 
 - A score is a number from 0 to 10. A score written as a plain decimal string (`"8"`) is accepted, and anything above the scale counts as 10.
 - **A reply that cannot be read as a verdict is not a clean verdict.** If the reply has no JSON, the score is missing, negative or not a number, or the judge API rejects the request itself (HTTP 400, 413, 422), the audit entry records an `llm-judge-unusable` check and the request is scored at the `warn` threshold: flagged for review, and blocked only if `block` is set at or below `warn`.
 - **A judge that gives no answer is recorded.** If the judge cannot be reached, answers with an error or does not answer within 15 s, the audit entry records an `llm-judge-unavailable` check with score 0. The request keeps its Level 1 score, and the record shows that the second-level check did not run.
-- **`failClosed: true`** scores both cases at the `block` threshold instead: in enforcing mode a request the judge was asked about and gave no verdict on is rejected. Use it when letting a request through unjudged is worse than rejecting it during a judge outage.
+- **`failClosed: true`** scores both cases at the `block` threshold instead: in enforcing mode a request the judge was asked about and gave no verdict on is rejected. The same goes for a [text it did not see completely](#llm-judge). Use it when letting a request through unjudged is worse than rejecting it during a judge outage.

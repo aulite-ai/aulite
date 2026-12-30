@@ -47,8 +47,45 @@ export const DEFAULT_JUDGED_CHARACTERS = 20_000;
  */
 const CONTENT_DEPENDENT_STATUS: ReadonlySet<number> = new Set([400, 413, 422]);
 
-/** A run of base64 this long is a file, not words. The judge cannot read it, and it would take the place of the words. */
-const FILE_CONTENT = /(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/=_-]{256}[A-Za-z0-9+/=_-]*/g;
+/** Where the parts of a message carry a file, by the type of the part. */
+const FILE_FIELDS: ReadonlyMap<unknown, readonly [holder: string, field: string]> = new Map([
+  ["image_url", ["image_url", "url"]],
+  ["input_audio", ["input_audio", "data"]],
+  ["file", ["file", "file_data"]],
+  ["image", ["source", "data"]],
+  ["document", ["source", "data"]],
+] as const);
+const MIN_FILE_LENGTH = 256;
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
+
+/**
+ * A part of a message without the content of its file, which the judge cannot
+ * read and which would take the place of the words. It counts as a file for the
+ * field it is in: words written without spaces look like base64 as well.
+ */
+function withoutFile(part: unknown): unknown {
+  if (!isObject(part)) return part;
+  if (part.type === "tool_result" && Array.isArray(part.content)) {
+    const content = part.content.map((inner) => (isObject(inner) && inner.type !== "tool_result" ? withoutFile(inner) : inner));
+    return { ...part, content };
+  }
+  const [holderName, field] = FILE_FIELDS.get(part.type) ?? [];
+  if (holderName === undefined || field === undefined) return part;
+  const holder = part[holderName];
+  if (!isObject(holder) || (holderName === "source" && holder.type !== "base64")) return part;
+  const value = holder[field];
+  if (typeof value !== "string") return part;
+
+  const start = /^data:[\w.+/;=-]{0,200};base64,/.exec(value)?.[0] ?? "";
+  const content = value.slice(start.length);
+  if (content.length < MIN_FILE_LENGTH || /[^A-Za-z0-9+/=_-]/.test(content)) return part;
+  return { ...part, [holderName]: { ...holder, [field]: `${start}[file content left out]` } };
+}
+
+function withoutFiles(message: unknown): unknown {
+  return isObject(message) && Array.isArray(message.content) ? { ...message, content: message.content.map(withoutFile) } : message;
+}
 
 /** The start and the end of a text that is too long. The end gets more room: it is what is new in a conversation. */
 function shorten(text: string, limit: number): string {
@@ -57,43 +94,47 @@ function shorten(text: string, limit: number): string {
   return `${text.slice(0, start)}\n[… ${text.length - limit} characters left out …]\n${text.slice(text.length - (limit - start))}`;
 }
 
-/** The messages of a request, and everything else in it. Null if it cannot be taken apart. */
-function takeApart(requestBody: string): { messages: string; rest: string } | null {
+/** The messages of a request without their files, and everything else in it. Null if it cannot be taken apart. */
+function takeApart(requestBody: string): { messages: string; rest: string; files: boolean } | null {
   try {
     const { messages, ...rest } = parseRequest(requestBody) ?? {};
-    return Array.isArray(messages) ? { messages: JSON.stringify(messages), rest: JSON.stringify(rest) } : null;
+    if (!Array.isArray(messages)) return null;
+    const all = JSON.stringify(messages);
+    const words = JSON.stringify(messages.map(withoutFiles));
+    return { messages: words, rest: JSON.stringify(rest), files: words !== all };
   } catch {
     return null; // nested too deeply to be written again
   }
 }
 
+/** What the judge is shown of an interaction, and what it is not shown: words, or only files. */
+export interface JudgedText {
+  text: string;
+  leftOut: "words" | "files" | null;
+}
+
 /**
- * What the judge is shown of an interaction, and whether that is all of it.
+ * What the judge is shown of an interaction.
  *
  * Of a text over the limit it gets the parts that say most. The answer may take
  * half of the room, or what the request leaves. Of the request, the messages
  * come first, and of these the start (the instructions) and the end (what is
  * asked now). Definitions of tools and parameters get what is left.
  */
-export function judgedText(requestBody: string, answer: string | null, limit: number): { text: string; complete: boolean } {
+export function judgedText(requestBody: string, answer: string | null, limit: number): JudgedText {
   const join = (request: string): string => (answer === null ? request : `${request}\n---\n${answer}`);
-  if (requestBody.length + (answer?.length ?? 0) <= limit) return { text: join(requestBody), complete: true };
+  if (requestBody.length + (answer?.length ?? 0) <= limit) return { text: join(requestBody), leftOut: null };
 
-  let files = false;
-  const words = (text: string): string => text.replace(FILE_CONTENT, () => { files = true; return "[file content left out]"; });
-  const parts = takeApart(requestBody);
-  const [messages, rest] = parts ? [words(parts.messages), words(parts.rest)] : [words(requestBody), ""];
-  if (answer !== null) answer = words(answer);
-
+  const { messages, rest, files } = takeApart(requestBody) ?? { messages: requestBody, rest: "", files: false };
   const asked = messages.length + rest.length;
   const forAnswer = Math.min(answer?.length ?? 0, Math.max(Math.floor(limit / 2), limit - asked));
   const forMessages = Math.min(messages.length, limit - forAnswer);
   const forRest = Math.min(rest.length, limit - forAnswer - forMessages);
 
-  const complete = !files && forMessages + forRest === asked && forAnswer === (answer?.length ?? 0);
+  const allWords = forMessages + forRest === asked && forAnswer === (answer?.length ?? 0);
   if (answer !== null) answer = shorten(answer, forAnswer);
   const request = forRest > 0 ? `${shorten(messages, forMessages)}\n${shorten(rest, forRest)}` : shorten(messages, forMessages);
-  return { text: join(request), complete };
+  return { text: join(request), leftOut: !allWords ? "words" : files ? "files" : null };
 }
 
 /** One part of a reference: an act by name or number, or a provision of one. */

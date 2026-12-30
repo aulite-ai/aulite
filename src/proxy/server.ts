@@ -50,6 +50,15 @@ function bufferPdf(pdf: PDFKit.PDFDocument): Promise<Buffer> {
 const DATE_PARAM = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?Z?)?$/;
 
 /**
+ * Entries are compared with a period as text, and "2027-03-31" is less than
+ * every moment of that day. So the last day, minute or second that is named is
+ * filled up to its end, and a first one from its beginning.
+ */
+const filled = (date: string, by: string): string => date.replace("Z", "") + by.slice(date.replace("Z", "").length);
+const startOf = (date: string): string => date.length === 10 ? date : filled(date, "0000-01-01T00:00:00.000Z");
+const endOf = (date: string): string => filled(date, "9999-12-31T23:59:59.999Z");
+
+/**
  * The checks of an answered request. The analysis after the answer covers the
  * request again, together with the response, so most of what the patterns found
  * in the request is in it already. What is not stays: an answer can take away
@@ -365,8 +374,8 @@ export function createServer(
     // statement: anything that is not a date is ignored.
     const date = (value: string | undefined) => (value && DATE_PARAM.test(value) ? value : undefined);
     return {
-      from: date(c.req.query("from")) ?? thirtyDaysAgo.toISOString().split("T")[0],
-      to: date(c.req.query("to")) ?? now.toISOString().split("T")[0] + "T23:59:59",
+      from: startOf(date(c.req.query("from")) ?? thirtyDaysAgo.toISOString().split("T")[0]),
+      to: endOf(date(c.req.query("to")) ?? now.toISOString().split("T")[0]),
     };
   }
 
