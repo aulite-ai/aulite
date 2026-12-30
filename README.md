@@ -14,7 +14,7 @@
 [![EU AI Act](https://img.shields.io/badge/EU%20AI%20Act-Annex%20III-orange.svg)]()
 [![Compliance Rules](https://img.shields.io/badge/compliance%20rules-146-blueviolet.svg)]()
 [![Risk Domains](https://img.shields.io/badge/risk%20domains-8-teal.svg)]()
-[![Overhead](https://img.shields.io/badge/overhead-%3C5ms-green.svg)]()
+[![Overhead](https://img.shields.io/badge/added%20latency-2ms%20typical-green.svg)](#features)
 [![Self Hosted](https://img.shields.io/badge/self--hosted-yes-blue.svg)]()
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/aulite-ai/aulite/pulls)
 
@@ -73,18 +73,26 @@ docker run -d \
 Open `http://localhost:3000` for the dashboard.
 
 <div align="center">
-<img src="docs/screenshots/terminal.png" alt="Terminal" width="700" />
+<img src="docs/screenshots/terminal.png" alt="Aulite in the terminal: three clean requests, one flagged, one blocked" width="700" />
+<br/>
+<sub>Enforcing mode with sample requests</sub>
 </div>
 
 ## Features
 
 **Analysis Pipeline**
 
-- 146 keyword rules across all 8 EU AI Act Annex III high-risk categories
+- 146 keyword rules: 124 for the 8 high-risk areas of EU AI Act Annex III, and 22 that always apply
 - 11 patterns for personal data in European formats (IBAN, telephone, dates of birth, addresses, identity numbers)
 - Context-aware matching — "single-threaded" won't trigger, "is the candidate single?" will
-- Optional LLM Judge for deeper semantic analysis
-- < 5ms overhead for deterministic checks
+- Optional LLM Judge. The keyword rules know set phrases in English; the judge also reads free wording and other languages, so turn it on if you need those
+- About 2 ms added to a request of up to 2,000 characters, about 10 ms at 32,000 (measured on an Apple M2 Pro, without the judge)
+- The checks run in threads of their own with a time limit: a long text does not hold up other requests, and one that was not checked completely never counts as clean
+
+**Two Modes**
+
+- **Advisory** (default) — nothing is blocked; risks are recorded and flagged
+- **Enforcing** — a request that scores at or above your threshold is refused with HTTP 403 before it reaches the AI provider. Answers of the model are checked and recorded, but always delivered
 
 **Compliance Domains**
 
@@ -105,6 +113,7 @@ Base rules (Art. 5 prohibitions, GDPR Art. 9 and 10) are always active.
 
 - SHA-256 hash chain — each entry contains the hash of the previous entry
 - Tamper-evident log in SQLite, kept on your own disk
+- Every request that Aulite accepts gets an entry, also when the provider fails or the server is stopped ([limits](docs/architecture.md#audit-trail))
 - Verifiable at any time via `/verify` endpoint
 - You choose how much text it keeps: everything, everything but recognised personal data, or none
 - Text can be erased, by age or by request, and the chain still verifies ([details](docs/data-protection.md))
@@ -137,7 +146,7 @@ provider:
   default: anthropic
 
 analysis:
-  mode: advisory
+  mode: advisory   # or enforcing
   domains:
     - hr
     - finance
