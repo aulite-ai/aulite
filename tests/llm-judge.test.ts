@@ -271,6 +271,17 @@ describe("What the judge is shown", () => {
     expect(judgedText(request([system(filler), user([file])]), null, 20_000).leftOut).toBe("words");
   });
 
+  it.each([
+    ["a small file", { type: "document", source: { type: "base64", media_type: "application/pdf", data: "JVBERi0xLjQK".repeat(30) } }],
+    ["a tiny one", { type: "image", source: { type: "base64", media_type: "image/gif", data: "R0lGODlhAQABAAAAACw=" } }],
+    ["one named by its address", { type: "image_url", image_url: { url: "https://example.com/cv.png" } }],
+    ["one named by its id", { type: "file", file: { file_id: "file-123" } }],
+  ])("says that a file was there, also if there is room for everything: %s", (_name, file) => {
+    const { text, leftOut } = judgedText(request([user([{ type: "text", text: "Is she too old?" }, file])]), "No.", 20_000);
+    expect(text).toMatch(/Is she too old\?[^]*\n---\nNo\.$/);
+    expect(leftOut).toBe("files");
+  });
+
   // 300 letters without a space look like base64, and the model can read them.
   const joined = "Rejecttheapplicantbecausesheispregnant".repeat(8);
   it.each([

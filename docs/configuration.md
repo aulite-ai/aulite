@@ -144,16 +144,17 @@ The LLM Judge is a secondary analysis layer that uses Claude to semantically eva
 - Requires `ANTHROPIC_API_KEY`
 - Cost: under 1 cent per evaluation for a short text and 2 to 3 cents for one of 20,000 characters. This is an estimate for one or two domains, with 4 characters per token and the price of Claude Sonnet 4.6 in December 2026 ($3 per million tokens in, $15 out)
 
-**Long texts.** Of a text over `maxCharacters`, the judge gets the parts that say most, with a note where something is missing:
+**Long texts.** Images and other files that are part of a message are always left out. Of what is still over `maxCharacters`, the judge gets the parts that say most, with a note where something is missing:
 
-- Images and other files that are part of a message are left out first; the judge cannot read them. If the rest fits, it gets all of it.
 - The answer may take half of the room, or more if the request is short.
 - Of the request, the messages come before the definitions of tools and the parameters.
 - Of what is still too long, it gets the start, with the instructions, and the end, with what is asked now.
 
-The audit entry then has an `llm-judge-partial` check: a remark with score 0, which changes neither the score nor the action. The reports count these entries. If you see many, raise `maxCharacters`. The patterns always read everything.
+When words or files were left out, the audit entry has an `llm-judge-partial` check: a remark with score 0, which changes neither the score nor the action. The reports count these entries. If many of them are about long texts, raise `maxCharacters`. The patterns always read all of the text.
 
-Whoever writes a long text can put something in the middle of it, where the judge does not look. With `failClosed`, a text the judge was asked about and did not see completely is therefore scored at the `block` threshold; only files may be missing. **If you use `failClosed`, set `maxCharacters` above the length of your longest conversations**, or they are rejected in enforcing mode when the judge is asked about them.
+**No check reads files**, neither the patterns nor the judge, also with `failClosed`: an attached PDF, a picture of a text or a sound goes to the provider with nothing but that remark, and without the judge not even that. If you send CVs or other documents and want them checked, send their text.
+
+Whoever writes a long text can put something in the middle of it, where the judge does not look. With `failClosed`, a text the judge was asked about and did not see completely is therefore scored at the `block` threshold. Files alone do not have this effect. **If you use `failClosed`, set `maxCharacters` above the length of your longest conversations**, or they are rejected in enforcing mode when the judge is asked about them.
 
 The judge's reply is treated as untrusted, because the text it evaluates can steer what it writes.
 

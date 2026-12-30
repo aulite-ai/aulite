@@ -61,19 +61,22 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 
 /**
  * A part of a message without the content of its file, which the judge cannot
- * read and which would take the place of the words. It counts as a file for the
- * field it is in: words written without spaces look like base64 as well.
+ * read and which would take the place of the words. It is a file because of the
+ * field it is in: words written without spaces look like base64 as well. A file
+ * can also be named by an address or an id. `found` is called for each.
  */
-function withoutFile(part: unknown): unknown {
+function withoutFile(part: unknown, found: () => void): unknown {
   if (!isObject(part)) return part;
   if (part.type === "tool_result" && Array.isArray(part.content)) {
-    const content = part.content.map((inner) => (isObject(inner) && inner.type !== "tool_result" ? withoutFile(inner) : inner));
+    const content = part.content.map((inner) => (isObject(inner) && inner.type !== "tool_result" ? withoutFile(inner, found) : inner));
     return { ...part, content };
   }
   const [holderName, field] = FILE_FIELDS.get(part.type) ?? [];
   if (holderName === undefined || field === undefined) return part;
   const holder = part[holderName];
-  if (!isObject(holder) || (holderName === "source" && holder.type !== "base64")) return part;
+  // The source of a document can also be plain text, which the judge reads.
+  if (!isObject(holder) || holder.type === "text" || holder.type === "content") return part;
+  found();
   const value = holder[field];
   if (typeof value !== "string") return part;
 
@@ -83,8 +86,9 @@ function withoutFile(part: unknown): unknown {
   return { ...part, [holderName]: { ...holder, [field]: `${start}[file content left out]` } };
 }
 
-function withoutFiles(message: unknown): unknown {
-  return isObject(message) && Array.isArray(message.content) ? { ...message, content: message.content.map(withoutFile) } : message;
+function withoutFiles(message: unknown, found: () => void): unknown {
+  if (!isObject(message) || !Array.isArray(message.content)) return message;
+  return { ...message, content: message.content.map((part) => withoutFile(part, found)) };
 }
 
 /** The start and the end of a text that is too long. The end gets more room: it is what is new in a conversation. */
@@ -99,9 +103,9 @@ function takeApart(requestBody: string): { messages: string; rest: string; files
   try {
     const { messages, ...rest } = parseRequest(requestBody) ?? {};
     if (!Array.isArray(messages)) return null;
-    const all = JSON.stringify(messages);
-    const words = JSON.stringify(messages.map(withoutFiles));
-    return { messages: words, rest: JSON.stringify(rest), files: words !== all };
+    let files = false;
+    const words = messages.map((message) => withoutFiles(message, () => { files = true; }));
+    return { messages: JSON.stringify(words), rest: JSON.stringify(rest), files };
   } catch {
     return null; // nested too deeply to be written again
   }
@@ -114,7 +118,8 @@ export interface JudgedText {
 }
 
 /**
- * What the judge is shown of an interaction.
+ * What the judge is shown of an interaction: all of it but the files, as far as
+ * the limit allows.
  *
  * Of a text over the limit it gets the parts that say most. The answer may take
  * half of the room, or what the request leaves. Of the request, the messages
@@ -123,9 +128,9 @@ export interface JudgedText {
  */
 export function judgedText(requestBody: string, answer: string | null, limit: number): JudgedText {
   const join = (request: string): string => (answer === null ? request : `${request}\n---\n${answer}`);
-  if (requestBody.length + (answer?.length ?? 0) <= limit) return { text: join(requestBody), leftOut: null };
-
   const { messages, rest, files } = takeApart(requestBody) ?? { messages: requestBody, rest: "", files: false };
+  if (!files && requestBody.length + (answer?.length ?? 0) <= limit) return { text: join(requestBody), leftOut: null };
+
   const asked = messages.length + rest.length;
   const forAnswer = Math.min(answer?.length ?? 0, Math.max(Math.floor(limit / 2), limit - asked));
   const forMessages = Math.min(messages.length, limit - forAnswer);

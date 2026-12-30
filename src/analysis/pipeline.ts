@@ -137,7 +137,7 @@ function partlyJudged(leftOut: "words" | "files", limit: number): CheckResult {
     riskLevel: "none",
     details: leftOut === "words"
       ? `The LLM judge was not shown the whole text, which is longer than ${limit} characters.`
-      : "The LLM judge was shown all of the text, and not the files that came with it.",
+      : "The LLM judge was shown all of the text, and not the files that came with it. No check reads files.",
   };
 }
 

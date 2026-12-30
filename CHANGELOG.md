@@ -7,7 +7,7 @@ Notable changes to Aulite, newest first. Version numbers and codenames are expla
 ### Added
 - **Answers can be withheld.** With `analysis.withholdAnswers: true` (or `AULITE_WITHHOLD_ANSWERS=true`) in enforcing mode, an answer that scores at the `block` threshold is not delivered: the client gets HTTP 403 with the type `answer_withheld`. Streamed answers then arrive in one piece, because nothing may leave before all of it is checked. It is off by default. [What to know before you turn it on](docs/configuration.md#withholding-answers)
 - `analysis.llmJudge.maxCharacters`: how much of a text the LLM judge is shown, 20,000 characters by default.
-- The entry says when the judge was shown only part of a text (`llm-judge-partial`, a remark with score 0). With `failClosed`, such a text is scored at the `block` threshold: **if you use `failClosed`, set `maxCharacters` above the length of your longest conversations.** Only files may be missing, which the judge cannot read. The audit and the monitoring report count these entries, and those where the judge gave no answer.
+- The entry says when the judge was shown only part of a text (`llm-judge-partial`, a remark with score 0). With `failClosed`, such a text is scored at the `block` threshold: **if you use `failClosed`, set `maxCharacters` above the length of your longest conversations.** The remark is also there when a judged request had files: no check reads them, and nothing said so. The audit and the monitoring report count these entries, and those where the judge gave no answer.
 - The reports, `/api/stats` and the dashboard show withheld answers apart from blocked requests. `/health` shows `withholdAnswers`.
 
 ### Changed
