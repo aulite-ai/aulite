@@ -5,12 +5,15 @@ import { inflateSync } from "node:zlib";
  * operator of every page, in the order it was written, separated by spaces.
  */
 export function pdfText(pdf: Buffer): string {
-  const source = pdf.toString("latin1");
+  const source = pdf.toString("latin1"); // one character per byte
   const parts: string[] = [];
-  for (const stream of source.matchAll(/\/FlateDecode[\s\S]*?stream\r?\n([\s\S]*?)\r?\nendstream/g)) {
+  for (const stream of source.matchAll(/<<([^<>]*\/FlateDecode[^<>]*)>>\s*stream\r?\n/g)) {
+    // By its length: the last byte of the data can be a line break itself.
+    const start = stream.index + stream[0].length;
+    const length = Number(/\/Length (\d+)/.exec(stream[1])?.[1]);
     let content: string;
     try {
-      content = inflateSync(Buffer.from(stream[1], "latin1")).toString("latin1");
+      content = inflateSync(pdf.subarray(start, start + length)).toString("latin1");
     } catch {
       continue; // an image or a font file, not page content
     }
