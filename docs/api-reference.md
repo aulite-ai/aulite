@@ -18,7 +18,7 @@ OpenAI-compatible chat completions endpoint. Forwards requests to the configured
 
 **Responses:**
 - `200` — proxied successfully
-- `400` — the request body is not a JSON object; it is recorded and not forwarded
+- `400` — the request body is not a JSON object, or has more than 100 levels of nesting; it is recorded and not forwarded
 - `403` — the request was blocked (`compliance_violation`), or its answer was withheld (`answer_withheld`); enforcing mode only
 - `401` — invalid or missing API key
 - `413` — the request body is larger than `server.maxBodyMb`; it is neither recorded nor forwarded
@@ -47,7 +47,7 @@ OpenAI-compatible chat completions endpoint. Forwards requests to the configured
 
 ### Withheld Answer (403)
 
-Only with [`analysis.withholdAnswers`](configuration.md#withholding-answers). The provider has answered, and the answer scored at the `block` threshold. The details name the findings and do not quote the text they were found in. The reply is JSON for streamed requests as well.
+Only with [`analysis.withholdAnswers`](configuration.md#withholding-answers). The provider has answered, and the answer scored at the `block` threshold. The details name the findings and do not quote the text they were found in. The reply is JSON for streamed requests as well. An error of the provider is no answer: it is passed on with its own status.
 
 ```json
 {
@@ -127,7 +127,7 @@ Days and times are in UTC.
 
 A value in any other form is ignored and the default is used.
 
-**Response:** JSON with `overview`, `topCategories`, `topArticles`, `timeSeries`, `providers`, `incidents`. In `overview`, `blockedRequests` counts requests that were refused and `withheldAnswers` those whose answer was not delivered.
+**Response:** JSON with `overview`, `topCategories`, `topArticles`, `timeSeries`, `providers`, `incidents`. In `overview`, `blockedRequests` counts requests that were refused and `withheldAnswers` those whose answer was held back. An answer that a version before 0.8 recorded as `block` and delivered all the same is in neither.
 
 ## Reports
 

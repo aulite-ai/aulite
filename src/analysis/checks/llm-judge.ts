@@ -47,10 +47,18 @@ export const DEFAULT_JUDGED_CHARACTERS = 20_000;
  */
 const CONTENT_DEPENDENT_STATUS: ReadonlySet<number> = new Set([400, 413, 422]);
 
-/** Where the parts of a message carry a file, by the type of the part. */
+/**
+ * Where the parts of a message carry a file, by the type of the part. Some
+ * providers also take the file, or its address, in place of the holder.
+ */
 const FILE_FIELDS: ReadonlyMap<unknown, readonly [holder: string, field: string]> = new Map([
   ["image_url", ["image_url", "url"]],
+  ["video_url", ["video_url", "url"]],
+  ["audio_url", ["audio_url", "url"]],
+  ["document_url", ["document_url", "url"]],
+  ["input_image", ["image_url", "url"]],
   ["input_audio", ["input_audio", "data"]],
+  ["input_file", ["file_data", "data"]],
   ["file", ["file", "file_data"]],
   ["image", ["source", "data"]],
   ["document", ["source", "data"]],
@@ -58,6 +66,13 @@ const FILE_FIELDS: ReadonlyMap<unknown, readonly [holder: string, field: string]
 const MIN_FILE_LENGTH = 256;
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
+
+/** A file as it is written into JSON, without its content. Anything else is returned as it is. */
+function withoutContent(value: string): string {
+  const start = /^data:[\w.+/;=-]{0,200};base64,/.exec(value)?.[0] ?? "";
+  const isFile = value.length - start.length >= MIN_FILE_LENGTH && !/[^A-Za-z0-9+/=_-]/.test(value.slice(start.length));
+  return isFile ? `${start}[file content left out]` : value;
+}
 
 /** Parts inside parts: a result of a tool, with a document in it, with an image in it. */
 const MAX_PART_DEPTH = 4;
@@ -76,25 +91,30 @@ function withoutFile(part: unknown, found: () => void, depth = 0): unknown {
   const [holderName, field] = FILE_FIELDS.get(part.type) ?? [];
   if (holderName === undefined || field === undefined) return part;
   const holder = part[holderName];
-  if (!isObject(holder)) return part;
   // A document can also be plain text, which the judge reads, or consist of parts.
-  if (part.type === "document" && holder.type === "text") return part;
-  if (part.type === "document" && holder.type === "content") {
-    return Array.isArray(holder.content) ? { ...part, source: { ...holder, content: inside(holder.content) } } : part;
+  if (part.type === "document" && isObject(holder)) {
+    if (holder.type === "text") return part;
+    if (Array.isArray(holder.content)) return { ...part, source: { ...holder, content: inside(holder.content) } };
   }
   found();
+  if (typeof holder === "string") return { ...part, [holderName]: withoutContent(holder) };
+  if (!isObject(holder)) return part;
   const value = holder[field];
-  if (typeof value !== "string") return part;
-
-  const start = /^data:[\w.+/;=-]{0,200};base64,/.exec(value)?.[0] ?? "";
-  const content = value.slice(start.length);
-  if (content.length < MIN_FILE_LENGTH || /[^A-Za-z0-9+/=_-]/.test(content)) return part;
-  return { ...part, [holderName]: { ...holder, [field]: `${start}[file content left out]` } };
+  return typeof value === "string" ? { ...part, [holderName]: { ...holder, [field]: withoutContent(value) } } : part;
 }
 
+/** A message of a request or of an answer. Models that make pictures and sound have fields of their own for them. */
 function withoutFiles(message: unknown, found: () => void): unknown {
-  if (!isObject(message) || !Array.isArray(message.content)) return message;
-  return { ...message, content: message.content.map((part) => withoutFile(part, found)) };
+  if (!isObject(message)) return message;
+  const parts = (list: unknown[]): unknown[] => list.map((part) => withoutFile(part, found));
+  const result = { ...message };
+  if (Array.isArray(message.content)) result.content = parts(message.content);
+  if (Array.isArray(message.images)) result.images = parts(message.images);
+  if (isObject(message.audio)) {
+    found();
+    if (typeof message.audio.data === "string") result.audio = { ...message.audio, data: withoutContent(message.audio.data) };
+  }
+  return result;
 }
 
 /** The start and the end of a text that is too long. The end gets more room: it is what is new in a conversation. */
@@ -117,6 +137,20 @@ function takeApart(requestBody: string): { messages: string; rest: string; files
   }
 }
 
+/** An answer without its files. It is JSON if it was not streamed, or if there is more in it than text. */
+function answerWithoutFiles(answer: string): { answer: string; files: boolean } {
+  try {
+    const parsed = /^\s*\{/.test(answer) ? parseRequest(answer) : null;
+    if (!parsed || !Array.isArray(parsed.choices)) return { answer, files: false };
+    let files = false;
+    const choices = parsed.choices.map((choice: unknown) =>
+      isObject(choice) ? { ...choice, message: withoutFiles(choice.message, () => { files = true; }) } : choice);
+    return files ? { answer: JSON.stringify({ ...parsed, choices }), files } : { answer, files };
+  } catch {
+    return { answer, files: false };
+  }
+}
+
 /** What the judge is shown of an interaction, and what it is not shown: words, or only files. */
 export interface JudgedText {
   text: string;
@@ -134,7 +168,13 @@ export interface JudgedText {
  */
 export function judgedText(requestBody: string, answer: string | null, limit: number): JudgedText {
   const join = (request: string): string => (answer === null ? request : `${request}\n---\n${answer}`);
-  const { messages, rest, files } = takeApart(requestBody) ?? { messages: requestBody, rest: "", files: false };
+  const { messages, rest, files: filesSent } = takeApart(requestBody) ?? { messages: requestBody, rest: "", files: false };
+  let files = filesSent;
+  if (answer !== null) {
+    const stripped = answerWithoutFiles(answer);
+    answer = stripped.answer;
+    files ||= stripped.files;
+  }
   if (!files && requestBody.length + (answer?.length ?? 0) <= limit) return { text: join(requestBody), leftOut: null };
 
   const asked = messages.length + rest.length;

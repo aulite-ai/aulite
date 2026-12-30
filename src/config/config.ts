@@ -58,6 +58,14 @@ function interpolateEnvVars(obj: unknown): unknown {
 
 const LOGGING_KEYS: ReadonlySet<string> = new Set(["database", "content", "contentRetentionDays", "retentionDays"]);
 
+/** A misspelt setting has no effect, and nobody notices: it stops startup in the sections where that lets something through. */
+function checkKeys(section: string, settings: object, known: ReadonlySet<string>): void {
+  const unknown = Object.keys(settings).filter((key) => !known.has(key));
+  if (unknown.length > 0) {
+    throw new Error(`Unknown setting in the ${section} section: ${unknown.join(", ")}. Known are ${[...known].join(", ")}.`);
+  }
+}
+
 /**
  * Stops startup on a value that cannot be followed. Both settings say what must
  * not be kept, so a typing error has to be noticed before anything is recorded.
@@ -66,10 +74,7 @@ function checkLoggingConfig(logging: AuliteConfig["logging"]): void {
   if (typeof logging !== "object" || logging === null) {
     throw new Error("The logging section is empty. Fill it in or take it out.");
   }
-  const unknown = Object.keys(logging).filter((key) => !LOGGING_KEYS.has(key));
-  if (unknown.length > 0) {
-    throw new Error(`Unknown setting in the logging section: ${unknown.join(", ")}. Known are ${[...LOGGING_KEYS].join(", ")}.`);
-  }
+  checkKeys("logging", logging, LOGGING_KEYS);
   if (!LOG_CONTENT_MODES.includes(logging.content!)) {
     throw new Error(`logging.content must be one of ${LOG_CONTENT_MODES.join(", ")}; found "${logging.content}"`);
   }
@@ -94,6 +99,52 @@ function readSwitch(name: string, value: unknown): boolean {
   if (value === true || value === "true") return true;
   if (value === false || value === "false") return false;
   throw new Error(`${name} must be true or false; found "${String(value)}"`);
+}
+
+/** A number, also written as a string: that is what `${VAR}` in the config file becomes. */
+function readNumber(name: string, value: unknown, max: number): number {
+  const number = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+  if (typeof number !== "number" || !(number >= 0 && number <= max)) {
+    throw new Error(`${name} must be a number, 0 or more${max === Infinity ? "" : ` and up to ${max}`}; found "${String(value)}"`);
+  }
+  return number;
+}
+
+const ANALYSIS_KEYS: ReadonlySet<string> = new Set([
+  "mode", "domains", "rulesDir", "checkTimeoutSeconds", "llmJudge", "withholdAnswers", "thresholds",
+]);
+const JUDGE_KEYS: ReadonlySet<string> = new Set(["enabled", "model", "sampleRate", "failClosed", "maxCharacters"]);
+const THRESHOLD_KEYS: ReadonlySet<string> = new Set(["warn", "block"]);
+
+/**
+ * Reads what decides whether something is held back. Each of these would fail
+ * open: a string is no threshold a score can reach, and "yes" is not `true`.
+ */
+function readAnalysisConfig(analysis: AuliteConfig["analysis"]): void {
+  for (const [name, section] of Object.entries({ analysis, "analysis.llmJudge": analysis?.llmJudge, "analysis.thresholds": analysis?.thresholds })) {
+    if (typeof section !== "object" || section === null) {
+      throw new Error(`The ${name} section is empty. Fill it in or take it out.`);
+    }
+  }
+  const { llmJudge, thresholds } = analysis;
+  checkKeys("analysis", analysis, ANALYSIS_KEYS);
+  checkKeys("analysis.llmJudge", llmJudge, JUDGE_KEYS);
+  checkKeys("analysis.thresholds", thresholds, THRESHOLD_KEYS);
+
+  if (analysis.mode !== "advisory" && analysis.mode !== "enforcing") {
+    throw new Error(`analysis.mode must be advisory or enforcing; found "${String(analysis.mode)}"`);
+  }
+  thresholds.warn = readNumber("analysis.thresholds.warn", thresholds.warn, Infinity);
+  thresholds.block = readNumber("analysis.thresholds.block", thresholds.block, Infinity);
+  llmJudge.enabled = readSwitch("analysis.llmJudge.enabled", llmJudge.enabled);
+  llmJudge.failClosed = readSwitch("analysis.llmJudge.failClosed", llmJudge.failClosed);
+  llmJudge.sampleRate = readNumber("analysis.llmJudge.sampleRate", llmJudge.sampleRate, 1);
+  checkLimit("analysis.llmJudge.maxCharacters", llmJudge.maxCharacters, 1_000_000);
+  checkLimit("analysis.checkTimeoutSeconds", analysis.checkTimeoutSeconds, 600);
+  analysis.withholdAnswers = readSwitch("analysis.withholdAnswers", analysis.withholdAnswers);
+  if (analysis.withholdAnswers && analysis.mode !== "enforcing") {
+    logger.warn("analysis.withholdAnswers has no effect in advisory mode: every answer is delivered");
+  }
 }
 
 export function loadConfig(): AuliteConfig {
@@ -146,29 +197,19 @@ export function loadConfig(): AuliteConfig {
   if (process.env.AULITE_MAX_BODY_MB) {
     config.server.maxBodyMb = Number(process.env.AULITE_MAX_BODY_MB);
   }
-  if (process.env.AULITE_CHECK_TIMEOUT_SECONDS) {
-    config.analysis.checkTimeoutSeconds = Number(process.env.AULITE_CHECK_TIMEOUT_SECONDS);
-  }
   checkLimit("server.maxBodyMb", config.server.maxBodyMb, 200);
-  checkLimit("analysis.checkTimeoutSeconds", config.analysis.checkTimeoutSeconds, 600);
-  checkLimit("analysis.llmJudge.maxCharacters", config.analysis.llmJudge.maxCharacters, 1_000_000);
 
-  config.analysis.withholdAnswers = readSwitch(
-    "analysis.withholdAnswers",
-    process.env.AULITE_WITHHOLD_ANSWERS || config.analysis.withholdAnswers,
-  );
-  if (config.analysis.withholdAnswers && config.analysis.mode !== "enforcing") {
-    logger.warn("analysis.withholdAnswers has no effect in advisory mode: every answer is delivered");
-  }
+  const { AULITE_CHECK_TIMEOUT_SECONDS: checkTimeout, AULITE_WITHHOLD_ANSWERS: withhold } = process.env;
+  if (config.analysis && checkTimeout) config.analysis.checkTimeoutSeconds = Number(checkTimeout);
+  if (config.analysis && withhold) config.analysis.withholdAnswers = withhold as unknown as boolean;
+  readAnalysisConfig(config.analysis);
+
   if (process.env.AULITE_HOST) {
     config.server.host = process.env.AULITE_HOST;
   }
-  // Both of these would otherwise fail open: listen everywhere, block nothing.
+  // An empty one would mean all addresses.
   if (typeof config.server.host !== "string" || config.server.host.trim() === "") {
     throw new Error('server.host must be an address, such as 127.0.0.1, or 0.0.0.0 for all; found nothing');
-  }
-  if (config.analysis.mode !== "advisory" && config.analysis.mode !== "enforcing") {
-    throw new Error(`analysis.mode must be advisory or enforcing; found "${String(config.analysis.mode)}"`);
   }
   if (process.env.AULITE_DOMAINS) {
     config.analysis.domains = process.env.AULITE_DOMAINS.split(",")

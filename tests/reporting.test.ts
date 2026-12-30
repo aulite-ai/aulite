@@ -65,7 +65,7 @@ function seedData(auditLog: AuditLog): void {
     requestBody: '{"messages":[{"role":"user","content":"use facial expression analysis"}]}',
     responseBody: null,
     provider: "openai",
-    model: "gpt-4",
+    model: null,
     riskScore: 10,
     riskLevel: "critical",
     actionTaken: "block",

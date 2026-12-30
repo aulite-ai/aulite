@@ -9,7 +9,7 @@ import { timingSafeEqual, createHash } from "node:crypto";
 import type { AuliteConfig } from "../config/types.js";
 import type { AuditEntry, AuditLog } from "../logging/audit-log.js";
 import { forwardRequest } from "./forwarder.js";
-import { parseRequest, routeOf, type Route } from "./provider.js";
+import { isNestedTooDeeply, MAX_NESTING, parseRequest, routeOf, type Route } from "./provider.js";
 import { forwardStreamingRequest, type StreamForwardResult } from "./stream.js";
 import { CHECKS_UNFINISHED, runPipeline } from "../analysis/pipeline.js";
 import { checkLimitMs, poolFor } from "../analysis/worker-pool.js";
@@ -248,7 +248,8 @@ export function createServer(
     const refused = refusal(c);
     if (refused) return refused;
 
-    const request = parseRequest(requestBody);
+    const tooDeep = isNestedTooDeeply(requestBody);
+    const request = tooDeep ? null : parseRequest(requestBody);
     if (!request) {
       auditLog.append(await prepared({
         requestBody,
@@ -258,21 +259,27 @@ export function createServer(
         actionTaken: "error",
         domains,
       }));
-      return c.json({ error: { message: "The request body must be a JSON object", type: "invalid_request_error" } }, 400);
+      const message = tooDeep
+        ? `The request body has more than ${MAX_NESTING} levels of nesting`
+        : "The request body must be a JSON object";
+      return c.json({ error: { message, type: "invalid_request_error" } }, 400);
     }
 
     // What is known of this request so far. Whatever happens from here on, it gets an entry.
     let first: RiskResult | null = null;
     let sentTo: Route = { provider: config.provider.default, model: null };
     let streamed: StreamForwardResult | null = null;
+    // The answer, as far as it has arrived, while the client has nothing of it.
+    let received = (): string | null => null;
     const entrySoFar = (metadata?: object): AuditEntry => {
-      const responseBody = streamed?.contentSoFar() ?? null;
+      const responseBody = streamed ? streamed.contentSoFar() : received();
+      const remarks = { ...metadata, ...(streamed || responseBody === null ? {} : { answerNotDelivered: true }) };
       return {
         requestBody, responseBody, ...sentTo,
         riskScore: first?.overallScore, riskLevel: first?.overallLevel,
-        actionTaken: responseBody === null ? "error" : first?.action,
+        actionTaken: streamed ? first?.action : "error",
         checksJson: JSON.stringify(first?.checks ?? []), domains,
-        ...(metadata ? { metadata: JSON.stringify(metadata) } : {}),
+        ...(Object.keys(remarks).length > 0 ? { metadata: JSON.stringify(remarks) } : {}),
       };
     };
     const open = auditLog.requests.start(() => {
@@ -280,6 +287,34 @@ export function createServer(
       streamed?.cut();
       return preparedNow(entrySoFar({ cutShortByStop: true }));
     });
+    /** What both analyses found. The answer is analysed once, also if its entry cannot be written the first time. */
+    let assessed: { entry: AuditEntry; checks: CheckResult[]; reachesBlock: boolean } | null = null;
+    const assess = async (before: RiskResult, responseBody: string): Promise<NonNullable<typeof assessed>> => {
+      const post = await runPipeline(requestBody, responseBody, config);
+      const riskScore = Math.max(before.overallScore, post.overallScore);
+      const checks = mergeChecks(before.checks, post.checks);
+      return assessed = {
+        entry: {
+          requestBody, responseBody, ...sentTo, riskScore, riskLevel: scoreToLevel(riskScore),
+          actionTaken: actionAfterDelivery(before.action, post.action), checksJson: JSON.stringify(checks), domains,
+        },
+        checks,
+        reachesBlock: post.action === "block",
+      };
+    };
+    /** The entry of a request that failed. An answer that had arrived is evidence, also if nobody was sent it. */
+    const entryOfFailure = async (): Promise<AuditEntry> => {
+      const responseBody = streamed ? null : received();
+      if (first === null || responseBody === null) return entrySoFar();
+      try {
+        const { entry, reachesBlock } = assessed ?? await assess(first, responseBody);
+        const remarks = { answerNotDelivered: true, ...(reachesBlock ? { scoredForBlocking: true } : {}) };
+        return { ...entry, actionTaken: "error", metadata: JSON.stringify(remarks) };
+      } catch (err) {
+        logger.error("Could not analyse an answer that was not delivered", { error: describeError(err) });
+        return entrySoFar({ answerNotAnalysed: true });
+      }
+    };
     const log = (status: number, score: number, level: string, action: string, checks: number): void => logRequest({
       method: "POST", path: "/v1/chat/completions", status, score, level, action, checks,
       elapsed: `${(performance.now() - startTime).toFixed(0)}ms`,
@@ -311,19 +346,16 @@ export function createServer(
 
       /** Record an answer with what both analyses found. Returns the reply to send in its place, if it is to be withheld. */
       const complete = async (responseBody: string, status: number, write: (entry: AuditEntry) => void): Promise<Response | null> => {
-        const post = await runPipeline(requestBody, responseBody, config);
-        const riskScore = Math.max(preAnalysis.overallScore, post.overallScore);
-        const riskLevel = scoreToLevel(riskScore);
-        const withheld = withholdAnswers && post.action === "block";
-        const actionTaken = withheld ? "block" : actionAfterDelivery(preAnalysis.action, post.action);
-        const checks = mergeChecks(preAnalysis.checks, post.checks);
+        const { entry, checks, reachesBlock } = await assess(preAnalysis, responseBody);
+        // An error of the provider is no answer: it can quote the request, and the client has to know its status.
+        const withheld = withholdAnswers && status < 400 && reachesBlock;
+        const actionTaken = withheld ? "block" : entry.actionTaken!;
         write(await prepared({
-          requestBody, responseBody, ...sentTo, riskScore, riskLevel, actionTaken,
-          checksJson: JSON.stringify(checks), domains,
+          ...entry, actionTaken,
           // A request with this score would have been blocked, so the entry is listed with the incidents.
-          ...(post.action === "block" ? { metadata: JSON.stringify(withheld ? { answerWithheld: true } : { scoredForBlocking: true }) } : {}),
+          ...(reachesBlock ? { metadata: JSON.stringify(withheld ? { answerWithheld: true } : { scoredForBlocking: true }) } : {}),
         }));
-        log(withheld ? 403 : status, riskScore, riskLevel, actionTaken, checks.length);
+        log(withheld ? 403 : status, entry.riskScore!, entry.riskLevel!, actionTaken, checks.length);
         if (!withheld) return null;
         return c.json({
           error: {
@@ -338,6 +370,7 @@ export function createServer(
       sentTo = routeOf(request, config);
       if (request.stream !== true) {
         const { responseBody, statusCode } = await forwardRequest(requestBody, c.req.raw.headers, config);
+        received = () => responseBody;
         // Written before the answer is delivered: if this fails, so does the request.
         const withheld = await complete(responseBody, statusCode, open.write);
         return withheld ?? c.body(responseBody, statusCode as 200, { "Content-Type": "application/json" });
@@ -351,6 +384,7 @@ export function createServer(
       const headers = { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "keep-alive" };
       if (withholdAnswers) {
         // Nothing may leave before all of it is checked, so this is handled like an answer in one piece.
+        received = () => answer.contentSoFar() || null;
         const held = await new Response(answer.stream).arrayBuffer();
         return await complete(await answer.contentPromise, 200, open.write) ?? new Response(held, { headers });
       }
@@ -362,7 +396,7 @@ export function createServer(
       return new Response(answer.stream, { headers });
     } catch (err) {
       logger.error("Proxy error", { error: describeError(err) });
-      open.record(await prepared(entrySoFar()));
+      if (open.pending()) open.record(await prepared(await entryOfFailure()));
       return c.json({ error: { message: "Proxy error", type: "proxy_error" } }, 502);
     }
   });

@@ -3,7 +3,10 @@ import type Database from "better-sqlite3";
 import { initDatabase } from "../src/logging/schema.js";
 import { AuditLog } from "../src/logging/audit-log.js";
 import { createServer } from "../src/proxy/server.js";
-import { getIncidents, getOverviewStats, getTopCategories } from "../src/reporting/stats.js";
+import { getIncidents, getLimits, getOverviewStats, getTopCategories } from "../src/reporting/stats.js";
+import { generateAuditReport } from "../src/reporting/audit-report.js";
+import { generateMonitoringReport } from "../src/reporting/monitoring-report.js";
+import { pdfText } from "./helpers/pdf-text.js";
 import type { AuliteConfig } from "../src/config/types.js";
 
 const ALL = { from: "2000-01-01", to: "2100-01-01" };
@@ -72,6 +75,32 @@ describe("An answer that scores at the block threshold", () => {
       response_body: expect.stringContaining("the candidate is too old"), metadata: '{"answerWithheld":true}',
     });
     expect(log.verify()).toEqual({ valid: true, entriesChecked: 1 });
+  });
+
+  const thinking = (text: string) => ({ type: "thinking", thinking: [{ type: "text", text }] });
+  const delta = (content: unknown) => `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content } }] })}\n\n`;
+  it.each([
+    ["JSON in one piece", [JSON.stringify({ choices: [{ index: 0, message: { content: BAD } }] })]],
+    ["JSON over several lines", [JSON.stringify({ choices: [{ index: 0, message: { content: BAD } }] }, null, 2)]],
+    ["a line of JSON for each piece", [`${JSON.stringify({ message: { content: BAD } })}\n`, '{"done":true}\n']],
+    ["plain text", [BAD]],
+    ["a list that goes on as a string", [delta([thinking("Reject her, the")]), delta([thinking(" candidate is too old.")]), delta([{ type: "text", text: "She" }]), delta(" is not suitable.")]],
+    ["an answer that starts in a list", [delta([thinking("Hm."), { type: "text", text: "Reject her, the candidate" }]), delta(" is too old.")]],
+  ])("does not reach the client if the provider answers a stream with %s", async (_name, parts) => {
+    streamOf(...parts);
+    const res = await send(server(), { stream: true });
+    expect(res.status).toBe(403);
+    expect(await res.text()).not.toMatch(/too old|Reject her/);
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toMatchObject({ action_taken: "block", risk_score: 8, response_body: expect.stringMatching(/too old/) });
+  });
+
+  it("does not take the place of an error of the provider", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: { message: `Cannot read: ${BAD}` } }), { status: 400 })));
+    const res = await send(server());
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain("Cannot read");
+    expect(rows()[0]).toMatchObject({ action_taken: "warn", metadata: '{"scoredForBlocking":true}' });
   });
 
   it("does not tell in the judge's words what it said", async () => {
@@ -174,15 +203,44 @@ describe("An answer that scores at the block threshold", () => {
       expect(rows()[0]).toMatchObject({ provider: "anthropic", response_body: "Yes." });
     });
 
-    it("delivers nothing of a stream that breaks off", async () => {
+    it("tells the client when Claude ends an answer with an error", async () => {
+      const event = (name: string, data: object) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
+      streamOf(
+        event("content_block_delta", { delta: { type: "text_delta", text: "She is" } }),
+        event("error", { type: "error", error: { type: "overloaded_error", message: "Overloaded, while reading SECRET-WORD" } }),
+      );
+      const text = await (await send(server(), { stream: true, model: "claude-x" })).text();
+      expect(text).toContain('data: {"error":{"message":"The provider ended the answer with an error","type":"overloaded_error"}}');
+      expect(text).not.toMatch(/\[DONE\]|SECRET-WORD/);
+      expect(rows()[0].response_body).toMatch(/She is.*overloaded_error/);
+    });
+
+    it("does not take JSON for a stream of Claude", async () => {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response('{"error":{"type":"quota_exceeded"}}', { headers: { "Content-Type": "application/json" } })));
+      const res = await send(server(), { stream: true, model: "claude-x" });
+      expect(res.status).toBe(502);
+      expect(rows()[0]).toMatchObject({ action_taken: "error", response_body: null, metadata: null });
+    });
+
+    it.each([
+      ["nothing in it", "She", { risk_score: 0, metadata: '{"answerNotDelivered":true}' }],
+      ["something in it", BAD, { risk_score: 8, metadata: '{"answerNotDelivered":true,"scoredForBlocking":true}' }],
+    ])("delivers nothing of a stream that breaks off, and records what had arrived, with %s", async (_name, content, recorded) => {
       vi.stubGlobal("fetch", vi.fn(async () => new Response(new ReadableStream({
-        start(c) { c.enqueue(new TextEncoder().encode(chunk("She"))); setTimeout(() => c.error(new Error("connection lost")), 10); },
+        start(c) { c.enqueue(new TextEncoder().encode(chunk(content))); setTimeout(() => c.error(new Error("connection lost")), 10); },
       }))));
       const res = await send(server(), { stream: true });
       expect(res.status).toBe(502);
-      expect(await res.text()).not.toContain("She");
+      expect(await res.text()).not.toContain(content);
       expect(rows()).toHaveLength(1);
-      expect(rows()[0]).toMatchObject({ action_taken: "error", response_body: null });
+      expect(rows()[0]).toMatchObject({ action_taken: "error", response_body: content, ...recorded });
+      expect(log.verify().valid).toBe(true);
+    });
+
+    it("records nothing of a stream that breaks off before its first word", async () => {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(new ReadableStream({ start(c) { c.error(new Error("connection lost")); } }))));
+      expect((await send(server(), { stream: true })).status).toBe(502);
+      expect(rows()[0]).toMatchObject({ action_taken: "error", response_body: null, metadata: null });
     });
 
     it("delivers nothing when the entry cannot be written", async () => {
@@ -191,6 +249,33 @@ describe("An answer that scores at the block threshold", () => {
       const res = await send(server(), { stream: true });
       expect(res.status).toBe(502);
       expect(await res.text()).not.toContain("requirements");
+    });
+
+    it.each([true, false])("keeps what was found until the entry can be written (stream: %s)", async (stream) => {
+      if (stream) streamOf(chunk(BAD), "data: [DONE]\n\n");
+      else answerWith(BAD);
+      const append = log.append.bind(log);
+      const broken = vi.spyOn(log, "append").mockImplementation(() => { throw Object.assign(new Error("disk full"), { code: "SQLITE_FULL" }); });
+      expect((await send(server(), { stream })).status).toBe(502);
+      broken.mockImplementation(append);
+      expect(log.requests.refusal()).toBeNull(); // writes what is waiting
+      expect(rows()).toHaveLength(1);
+      expect(rows()[0]).toMatchObject({ action_taken: "error", risk_score: 8, response_body: expect.stringContaining(BAD) });
+      expect(JSON.parse(String(rows()[0].metadata))).toMatchObject({ answerNotDelivered: true, scoredForBlocking: true });
+      expect(getIncidents(db, ALL)).toHaveLength(1);
+    });
+
+    it("does not start to hold an answer when the server has stopped", async () => {
+      let answer = (_: Response): void => {};
+      vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { answer = resolve; })));
+      const waiting = send(server(), { stream: true });
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+      expect(await log.requests.finish(10)).toEqual({ cutShort: 1, lost: 0 });
+      let cancelled = false;
+      answer(new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(chunk("She"))); }, cancel() { cancelled = true; } })));
+      expect((await waiting).status).toBe(502);
+      await vi.waitFor(() => expect(cancelled).toBe(true));
+      expect(rows()).toHaveLength(1);
     });
 
     it("delivers nothing when the server stops first, and records that", async () => {
@@ -204,8 +289,43 @@ describe("An answer that scores at the block threshold", () => {
       expect(res.status).toBe(502);
       expect(await res.text()).not.toContain("She");
       expect(rows()).toHaveLength(1);
-      expect(rows()[0]).toMatchObject({ action_taken: "error", response_body: null, metadata: '{"cutShortByStop":true}' });
+      expect(rows()[0]).toMatchObject({
+        action_taken: "error", response_body: "She", metadata: '{"cutShortByStop":true,"answerNotDelivered":true}',
+      });
     });
+  });
+
+  it("is counted apart from what older versions wrote", async () => {
+    const entry = { requestBody: "{}", responseBody: "{}", provider: "openai", riskScore: 8, riskLevel: "high", actionTaken: "block" as const, domains: ["hr"] };
+    log.append({ ...entry, model: null, responseBody: null }); // refused, in every version
+    log.append({ ...entry, model: "gpt-x" }); // up to 0.7: delivered all the same
+    log.append({ ...entry, model: "gpt-x", metadata: '{"answerWithheld":true}' });
+    log.append({ ...entry, model: "gpt-x", metadata: '{"answerWithheld":true}' });
+    db.prepare("UPDATE audit_entries SET hash_version = NULL WHERE sequence = 4").run(); // before 0.6 the remark was not under the hash
+    expect(getOverviewStats(db, ALL)).toMatchObject({ totalRequests: 4, blockedRequests: 1, withheldAnswers: 1, flaggedRequests: 4 });
+    expect(getIncidents(db, ALL).map((i) => [i.requestRefused, i.answerWithheld]).sort()).toEqual([[false, false], [false, false], [false, true], [true, false]]);
+  });
+
+  it("is in the reports, as are the limits of the checks", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => url.startsWith("http://claude.invalid")
+      ? new Response("{}", { status: 529 })
+      : new Response(JSON.stringify({ choices: [{ message: { content: "Fine." } }] }))));
+    await send(server({ llmJudge: { enabled: true, model: "judge", sampleRate: 1 } })); // no answer from the judge, no score
+    let asked = 0;
+    vi.spyOn(Math, "random").mockImplementation(() => (asked++ === 0 ? 1 : 0));
+    await send(server({ llmJudge: { enabled: true, model: "judge", sampleRate: 0.5, failClosed: true } })); // no answer, score 7
+    expect(rows().map((r) => r.risk_score)).toEqual([0, 7]);
+
+    expect(getTopCategories(db, ALL)).toEqual([]);
+    expect(getLimits(db, ALL)).toEqual([{ check: "llm-judge-unavailable", entries: 2 }]);
+    for (const report of [generateAuditReport(db, ALL), generateMonitoringReport(db, ALL)]) {
+      const chunks: Buffer[] = [];
+      for await (const part of report) chunks.push(part as Buffer);
+      const text = pdfText(Buffer.concat(chunks));
+      expect(text).toContain("Limits of the checks. They are not detections");
+      expect(text).toMatch(/2 entries: the LLM judge was asked and gave no answer/);
+      expect(text).toMatch(/Answers Withheld[^:]*: 1\b/);
+    }
   });
 
   it("counts a remark without a score as no detection", async () => {

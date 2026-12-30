@@ -1,4 +1,4 @@
-import { getTopCategories } from "../src/reporting/stats.js";
+import { getLimits, getTopCategories } from "../src/reporting/stats.js";
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -281,9 +281,25 @@ describe("What the judge is shown", () => {
     ["one named by its id", { type: "file", file: { file_id: "file-123" } }],
     ["an image that calls itself text", { type: "image_url", image_url: { type: "text", url: "https://example.com/cv.png" } }],
     ["a file that calls itself content", { type: "file", file: { type: "content", file_id: "file-123" } }],
+    ["an address without a holder", { type: "image_url", image_url: "https://example.com/cv.png" }],
+    ["a document by its address", { type: "document_url", document_url: "https://example.com/cv.pdf" }],
+    ["a video", { type: "video_url", video_url: { url: "https://example.com/cv.mp4" } }],
   ])("says that a file was there, also if there is room for everything: %s", (_name, file) => {
     const { text, leftOut } = judgedText(request([user([{ type: "text", text: "Is she too old?" }, file])]), "No.", 20_000);
     expect(text).toMatch(/Is she too old\?[^]*\n---\nNo\.$/);
+    expect(leftOut).toBe("files");
+  });
+
+  it.each([
+    ["a picture", { images: [{ type: "image_url", image_url: { url: `data:image/png;base64,${base64}` } }] }],
+    ["sound with its transcript", { content: null, audio: { id: "a", data: base64, transcript: "She is not." } }],
+    ["a picture among the text", { content: [{ type: "text", text: "She is not." }, { type: "image_url", image_url: `data:image/png;base64,${base64}` }] }],
+  ])("leaves files out of an answer as well: %s", (_name, message) => {
+    const answer = JSON.stringify({ choices: [{ index: 0, message: { role: "assistant", content: "She is not.", ...message } }] });
+    const { text, leftOut } = judgedText(request([user("Is she too old?")]), answer, 20_000);
+    expect(text).toContain("Is she too old?");
+    expect(text).toContain("She is not.");
+    expect(text).not.toContain("iVBORw0KGgo");
     expect(leftOut).toBe("files");
   });
 
@@ -456,6 +472,13 @@ describe("Pipeline with a misbehaving judge", () => {
       expect(sent.messages[0].content.endsWith(longRequest)).toBe(true);
     });
 
+    it("says so about an answer too", async () => {
+      judgeReplies('{"score": 0}');
+      clearRuleCache();
+      const long = "The weather was fine. ".repeat(2000);
+      expect(await runPipeline(quietRequest, long, enforcingConfig(1))).toMatchObject({ action: "pass", checks: [remark] });
+    });
+
     it("says nothing about a judge that gave no answer at all", async () => {
       judgeApiReturns('{"type":"error"}', 529);
       expect((await run()).checks.map((c) => c.check)).toEqual([JUDGE_UNAVAILABLE_CHECK]);
@@ -552,8 +575,10 @@ describe("Audit record of an unusable judge verdict", () => {
     expect(recorded.length).toBeGreaterThan(0);
     expect(recorded.every((c) => c === JUDGE_UNUSABLE_CHECK)).toBe(true);
 
-    const categories = getTopCategories(db, { from: "2000-01-01", to: "2100-01-01" });
-    expect(categories.map((c) => c.category)).toEqual([JUDGE_UNUSABLE_CHECK]);
+    // It has a score, and it is no detection: nothing was found.
+    const range = { from: "2000-01-01", to: "2100-01-01" };
+    expect(getTopCategories(db, range)).toEqual([]);
+    expect(getLimits(db, range)).toEqual([{ check: JUDGE_UNUSABLE_CHECK, entries: 1 }]);
 
     expect(auditLog.verify().valid).toBe(true);
     db.close();

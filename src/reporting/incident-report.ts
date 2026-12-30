@@ -15,8 +15,8 @@ interface CheckDetail {
 
 /**
  * Generate the list of events a person has to assess as possible serious
- * incidents (EU AI Act Art. 3(49), Art. 26(5), Art. 73): blocked requests and
- * requests scored 7 or higher. Whether one of them is a serious incident is
+ * incidents (EU AI Act Art. 3(49), Art. 26(5), Art. 73): blocked requests,
+ * withheld answers and requests scored 7 or higher. Whether one of them is a serious incident is
  * not something the proxy can tell.
  */
 export function generateIncidentReport(db: Database.Database, range: DateRange): PDFKit.PDFDocument {
@@ -30,8 +30,8 @@ export function generateIncidentReport(db: Database.Database, range: DateRange):
   );
 
   paragraph(doc,
-    "This report lists the requests that Aulite blocked or scored 7 or higher. They are events for a person to " +
-    `assess. The EU AI Act (${REGULATION}) requires serious incidents to be reported, and a blocked request ` +
+    "This report lists the requests that Aulite blocked or scored 7 or higher, and those whose answer it withheld. " +
+    `They are events for a person to assess. The EU AI Act (${REGULATION}) requires serious incidents to be reported, and a blocked request ` +
     "or a high score does not make an event a serious incident.",
   );
   paragraph(doc, DETECTION_NOTE);
@@ -54,7 +54,7 @@ export function generateIncidentReport(db: Database.Database, range: DateRange):
   keyValue(doc, "Events to Assess", incidents.length);
 
   const withheld = incidents.filter((i) => i.answerWithheld).length;
-  const blocked = incidents.filter((i) => i.actionTaken === "block").length - withheld;
+  const blocked = incidents.filter((i) => i.requestRefused).length;
   const critical = incidents.filter((i) => i.riskScore >= 9).length;
   const high = incidents.filter((i) => i.riskScore >= 7 && i.riskScore < 9).length;
 

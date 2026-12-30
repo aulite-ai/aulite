@@ -2,9 +2,15 @@ export interface SseEvent {
   /** Name from the `event:` line, or "" if there is none. */
   event: string;
   data: string;
+  /** The line is no part of an event stream. `data` is all of it. */
+  stray?: true;
 }
 
-/** Splits a text/event-stream into events, whatever line ends and spacing the sender uses. */
+/**
+ * Splits a text/event-stream into events, whatever line ends and spacing the
+ * sender uses. A provider can also answer with something else, such as JSON in
+ * one piece: lines that do not belong to an event stream are returned as they are.
+ */
 export class SseParser {
   private rest = "";
   private endsInCr = false;
@@ -41,7 +47,9 @@ export class SseParser {
     }
     const [, field, value] = /^([^:]*)(?:: ?)?([\s\S]*)$/.exec(line)!;
     if (field === "event") this.event = value.trim();
-    if (field === "data") this.data.push(value);
+    else if (field === "data") this.data.push(value);
+    // A comment starts with the colon.
+    else if (field !== "" && field !== "id" && field !== "retry") return [{ event: "", data: line, stray: true }];
     return [];
   }
 }
@@ -49,30 +57,60 @@ export class SseParser {
 type Fields = Record<string, unknown>;
 
 /** Sent whole, possibly more than once. Every other string comes in pieces. */
-const WHOLE_FIELDS = new Set(["role", "id", "type", "name"]);
+const WHOLE_FIELDS = new Set(["role", "id", "type"]);
 
 const isObject = (value: unknown): value is Fields =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** Parts that come in pieces without a number. The pieces of one are next to each other. */
+const RUNNING_PARTS = new Set<unknown>(["text", "thinking"]);
+
+/** What was sent under one name so far, as a list, so that something of another kind can follow it. */
+function asList(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value;
+  if (value === undefined || value === null || value === "") return [];
+  return [typeof value === "string" ? { type: "text", text: value } : value];
+}
+
+/** Add a part to a list: to the part it continues, or as a new one. */
+function addPart(list: unknown[], part: unknown): void {
+  if (!isObject(part)) {
+    list.push(part);
+    return;
+  }
+  const last = list.at(-1);
+  const continued = part.index !== undefined
+    ? list.find((known): known is Fields => isObject(known) && known.index === part.index)
+    : isObject(last) && last.index === undefined && last.type === part.type && RUNNING_PARTS.has(part.type) ? last : undefined;
+  if (continued) merge(continued, part);
+  else list.push(copy(part));
+}
+
+/**
+ * Add a piece of a message to what is known of it. The client is sent every
+ * piece, so none may replace another: a field can start as a list and go on as
+ * a string, or the other way round.
+ */
 function merge(target: Fields, delta: Fields): void {
   for (const [key, value] of Object.entries(delta)) {
     const known = target[key];
     if (value === null || value === undefined) continue;
-    if (typeof value === "string") {
-      target[key] = typeof known === "string" && !WHOLE_FIELDS.has(key) ? known + value : value;
-    } else if (Array.isArray(value)) {
-      const items = Array.isArray(known) ? known : (target[key] = []) as unknown[];
-      for (const item of value) {
-        const same = isObject(item) && item.index !== undefined
-          ? items.find((i): i is Fields => isObject(i) && i.index === item.index)
-          : undefined;
-        if (same) merge(same, item as Fields);
-        else items.push(isObject(item) ? copy(item) : item);
-      }
+    if (Array.isArray(value)) {
+      const list = target[key] = asList(known);
+      for (const part of value) addPart(list, part);
     } else if (isObject(value)) {
       if (isObject(known)) merge(known, value);
-      else target[key] = copy(value);
-    } else {
+      else if (known === undefined || known === "") target[key] = copy(value);
+      else addPart(target[key] = asList(known), value);
+    } else if (typeof value === "string") {
+      if (Array.isArray(known) || isObject(known)) {
+        if (value !== "") addPart(target[key] = asList(known), { type: "text", text: value });
+      } else if (typeof known !== "string" || WHOLE_FIELDS.has(key) || (key === "name" && known === value)) {
+        target[key] = value;
+      } else {
+        target[key] = known + value;
+      }
+    } else if (typeof known !== "string" && typeof known !== "object") {
       target[key] = value;
     }
   }
@@ -84,6 +122,12 @@ function copy(value: Fields): Fields {
   return target;
 }
 
+/** Whether there is anything in a message but its role. */
+const isEmpty = (value: unknown): boolean =>
+  value === null || value === undefined || value === "" || (Array.isArray(value) && value.length === 0);
+const saysSomething = (message: Fields): boolean =>
+  Object.entries(message).some(([key, value]) => key !== "role" && !isEmpty(value));
+
 /**
  * Puts a streamed answer together, so that the checks and the audit log see
  * everything the client was sent: all choices, calls of tools, and whatever is
@@ -92,9 +136,15 @@ function copy(value: Fields): Fields {
 export class StreamedAnswer {
   private choices = new Map<unknown, Fields>();
   private other: string[] = [];
+  private stray: string[] = [];
 
   addText(text: string): void {
     this.addDelta(0, { content: text });
+  }
+
+  /** A line that is no part of an event stream. The client is sent it all the same. */
+  addStray(line: string): void {
+    this.stray.push(line);
   }
 
   add(data: string): void {
@@ -110,10 +160,17 @@ export class StreamedAnswer {
       this.other.push(data);
       return;
     }
+    if (!isEmpty(chunk.error)) this.other.push(JSON.stringify({ error: chunk.error }));
     for (const choice of chunk.choices as unknown[]) {
       if (!isObject(choice)) continue;
-      const delta = [choice.delta, choice.message].find(isObject) ?? { content: choice.text };
-      this.addDelta(choice.index ?? 0, delta);
+      const index = choice.index ?? 0;
+      let placed = false;
+      for (const message of [choice.delta, choice.message, { content: choice.text }].filter(isObject)) {
+        const says = saysSomething(message);
+        // Two in one chunk can be the same text twice, so they are kept apart.
+        if (says || !placed) this.addDelta(placed ? `${String(index)}, also sent` : index, message);
+        placed ||= says;
+      }
     }
   }
 
@@ -123,13 +180,18 @@ export class StreamedAnswer {
     this.choices.set(index, message);
   }
 
-  /** Plain text if the answer is nothing but text, else JSON in the form of an answer that was not streamed. */
+  /**
+   * Plain text if the answer is nothing but text, and what was sent if it was
+   * no event stream. Else JSON in the form of an answer that was not streamed.
+   */
   toString(): string {
     const choices = [...this.choices].map(([index, message]) => ({ index, message }));
-    const textOnly = choices.length <= 1 && this.other.length === 0 &&
+    const other = [...this.other, ...this.stray];
+    if (choices.length === 0 && this.other.length === 0) return this.stray.join("\n");
+    const textOnly = choices.length <= 1 && other.length === 0 &&
       choices.every(({ message }) => Object.entries(message).every(([key, v]) =>
-        key === "role" || (key === "content" && typeof v === "string") || v === "" || (Array.isArray(v) && v.length === 0)));
+        key === "role" || (key === "content" && typeof v === "string") || isEmpty(v)));
     if (textOnly) return (choices[0]?.message.content as string | undefined) ?? "";
-    return JSON.stringify({ choices, ...(this.other.length > 0 ? { other: this.other } : {}) });
+    return JSON.stringify({ choices, ...(other.length > 0 ? { other } : {}) });
   }
 }

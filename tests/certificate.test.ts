@@ -530,7 +530,7 @@ describe("Subscriber certificate in the audit log", () => {
   it("signs the figures the report prints, so that they can be compared", async () => {
     auditLog.rememberCertificate(info.digest as string, info.file as CertificateFile);
     auditLog.setSubscriber(stamp);
-    auditLog.append({ ...entry, riskScore: 8, riskLevel: "high", actionTaken: "block" });
+    auditLog.append({ ...entry, model: null, riskScore: 8, riskLevel: "high", actionTaken: "block" });
     auditLog.append({ ...entry, riskScore: 0, riskLevel: "none", actionTaken: "pass" });
 
     const { statements, signStatement } = signer();

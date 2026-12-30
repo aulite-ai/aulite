@@ -54,6 +54,8 @@ logging:
   # contentRetentionDays: 200   # erase the text of older entries; the entries stay
 ```
 
+A value that cannot be read, and in `analysis` and `logging` also a setting that does not exist, stops startup with a message: a typing error must not turn a protection off.
+
 How much text the log keeps, and for how long, is described in [Text and Personal Data in the Audit Log](data-protection.md).
 
 ## Environment Variables
@@ -66,7 +68,7 @@ How much text the log keeps, and for how long, is described in [Text and Persona
 | `AZURE_OPENAI_ENDPOINT` | Azure OpenAI endpoint URL | — |
 | `AZURE_OPENAI_DEPLOYMENT` | Azure deployment name | `gpt-4` |
 | `AULITE_PORT` | Server port | `3000` |
-| `AULITE_HOST` | Address to listen on: `0.0.0.0` for all, `127.0.0.1` for this machine only | `0.0.0.0` |
+| `AULITE_HOST` | Address to listen on: `0.0.0.0` for all, `127.0.0.1` or `localhost` for this machine only | `0.0.0.0` |
 | `AULITE_MAX_BODY_MB` | Largest request body in megabytes, up to 200 | `10` |
 | `AULITE_CHECK_TIMEOUT_SECONDS` | Time the patterns may take with one text, up to 600 | `30` |
 | `AULITE_WITHHOLD_ANSWERS` | `true` to [withhold answers](#withholding-answers) at the `block` threshold in enforcing mode | `false` |

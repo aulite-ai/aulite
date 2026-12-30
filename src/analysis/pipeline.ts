@@ -16,6 +16,11 @@ import { logger } from "../utils/logger.js";
  */
 export const CHECKS_UNFINISHED = "checks-unfinished";
 
+/** Checks that say what was not looked at. They can have a score, so that the text does not pass as clean, and are no findings. */
+export const LIMIT_CHECKS: readonly string[] = [
+  CHECKS_UNFINISHED, JUDGE_PARTIAL_CHECK, JUDGE_UNAVAILABLE_CHECK, JUDGE_UNUSABLE_CHECK,
+];
+
 export async function runPipeline(
   requestText: string,
   responseText: string | null,

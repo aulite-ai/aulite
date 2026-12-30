@@ -16,7 +16,7 @@ A summary of the log for the period, with the checks of its integrity. Art. 12 r
 
 1. Monitoring overview — total requests, flagged, blocked, answers withheld, detection rate
 2. Risk distribution — breakdown by risk level
-3. Detections by category — with counts and the provision each category relates to, and in how many entries a check was limited (the LLM judge gave no answer or was shown only part of what was sent)
+3. Detections by category — with counts and the provision each category relates to, and in how many entries a check was limited (the LLM judge gave no answer or was shown only part of what was sent, or the patterns did not finish). These are not counted as detections, also where they gave the entry its score
 4. Detections by related provision
 5. Activity timeline — requests and risk scores over time
 6. Provider and model usage breakdown

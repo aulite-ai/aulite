@@ -19,14 +19,18 @@ export interface StreamForwardResult {
  * The type or code an error reply carries. Only that goes to the server log: the
  * message can quote the request.
  */
-function errorType(body: string): string {
+function errorName(body: string): string | null {
   try {
     const { type, code } = (JSON.parse(body) as { error?: { type?: unknown; code?: unknown } }).error ?? {};
-    const name = [type, code].find((v): v is string => typeof v === "string" && /^[\w.-]{1,64}$/.test(v));
-    return name ? ` (${name})` : "";
+    return [type, code].find((v): v is string => typeof v === "string" && /^[\w.-]{1,64}$/.test(v)) ?? null;
   } catch {
-    return "";
+    return null;
   }
+}
+
+function errorType(body: string): string {
+  const name = errorName(body);
+  return name ? ` (${name})` : "";
 }
 
 export async function forwardStreamingRequest(
@@ -55,6 +59,9 @@ export async function forwardStreamingRequest(
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   const needsTransform = upstream.format === "anthropic";
+  if (needsTransform && /json/i.test(response.headers.get("content-type") ?? "")) {
+    throw new ProxyError(`The provider did not answer with a stream${errorType(await response.text())}`);
+  }
 
   const answer = new StreamedAnswer();
   let resolveContent: (content: string) => void;
@@ -70,10 +77,20 @@ export async function forwardStreamingRequest(
         reader.cancel().catch(() => {});
       };
       const parser = new SseParser();
+      let failed = false;
       const read = (events: SseEvent[]): void => {
         for (const event of events) {
           if (!needsTransform) {
-            answer.add(event.data);
+            if (event.stray) answer.addStray(event.data);
+            else answer.add(event.data);
+            continue;
+          }
+          if (event.event === "error") {
+            // The answer is not complete, and the client has to know: no [DONE] follows.
+            failed = true;
+            const data = JSON.stringify({ error: { message: "The provider ended the answer with an error", type: errorName(event.data) ?? "provider_error" } });
+            answer.add(data);
+            controller.enqueue(encoder.encode(`data: ${data}\n\n`));
             continue;
           }
           const result = transformAnthropicEvent(event, messageId, upstream.model);
@@ -94,7 +111,7 @@ export async function forwardStreamingRequest(
         read(parser.push(decoder.decode()));
         read(parser.end());
 
-        if (needsTransform) controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+        if (needsTransform && !failed) controller.enqueue(encoder.encode("data: [DONE]\n\n"));
         controller.close();
       } catch (err) {
         if (!needsTransform) read(parser.end());
