@@ -73,7 +73,7 @@ docker run -d \
 Open `http://localhost:3000` for the dashboard.
 
 <div align="center">
-<img src="docs/screenshots/terminal.png" alt="Aulite in the terminal: three clean requests, one flagged, one blocked" width="700" />
+<img src="docs/screenshots/terminal.png" alt="Aulite in the terminal: sample requests, one of them flagged and one blocked" width="700" />
 <br/>
 <sub>Enforcing mode with sample requests</sub>
 </div>
